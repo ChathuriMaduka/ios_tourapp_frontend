@@ -6,3 +6,11 @@
 //
 
 import Foundation
+
+struct Notification: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let timeAgo: String
+    let action: String
+}

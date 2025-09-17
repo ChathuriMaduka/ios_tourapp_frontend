@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		9D5B34F42E5F699C00356753 /* Go_tour.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = 9D5B34F22E5F699C00356753 /* Go_tour.xcdatamodeld */; };
+		9DEE0EBE2E7B143E00A883BC /* PlacesDataModel.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = 9DEE0EBC2E7B143E00A883BC /* PlacesDataModel.xcdatamodeld */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		9D6710B42E50CF4100917431 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -24,9 +29,11 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		9D5B34F32E5F699C00356753 /* Go_tour.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = Go_tour.xcdatamodel; sourceTree = "<group>"; };
 		9D6710A62E50CF3F00917431 /* Go_tour.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Go_tour.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9D6710B32E50CF4100917431 /* Go_tourTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Go_tourTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9D6710BD2E50CF4100917431 /* Go_tourUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Go_tourUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9DEE0EBD2E7B143E00A883BC /* PlacesDataModel.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = PlacesDataModel.xcdatamodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +82,8 @@
 		9D67109D2E50CF3F00917431 = {
 			isa = PBXGroup;
 			children = (
+				9DEE0EBC2E7B143E00A883BC /* PlacesDataModel.xcdatamodeld */,
+				9D5B34F22E5F699C00356753 /* Go_tour.xcdatamodeld */,
 				9D6710A82E50CF3F00917431 /* Go_tour */,
 				9D6710B62E50CF4100917431 /* Go_tourTests */,
 				9D6710C02E50CF4100917431 /* Go_tourUITests */,
@@ -236,6 +245,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9D5B34F42E5F699C00356753 /* Go_tour.xcdatamodeld in Sources */,
+				9DEE0EBE2E7B143E00A883BC /* PlacesDataModel.xcdatamodeld in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -395,8 +406,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NZ8R4BTLB5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "This app needs access to your calendar to save your trips as events.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -411,7 +425,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -422,8 +436,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NZ8R4BTLB5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "This app needs access to your calendar to save your trips as events.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -438,7 +455,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -550,6 +567,29 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCVersionGroup section */
+		9D5B34F22E5F699C00356753 /* Go_tour.xcdatamodeld */ = {
+			isa = XCVersionGroup;
+			children = (
+				9D5B34F32E5F699C00356753 /* Go_tour.xcdatamodel */,
+			);
+			currentVersion = 9D5B34F32E5F699C00356753 /* Go_tour.xcdatamodel */;
+			path = Go_tour.xcdatamodeld;
+			sourceTree = "<group>";
+			versionGroupType = wrapper.xcdatamodel;
+		};
+		9DEE0EBC2E7B143E00A883BC /* PlacesDataModel.xcdatamodeld */ = {
+			isa = XCVersionGroup;
+			children = (
+				9DEE0EBD2E7B143E00A883BC /* PlacesDataModel.xcdatamodel */,
+			);
+			currentVersion = 9DEE0EBD2E7B143E00A883BC /* PlacesDataModel.xcdatamodel */;
+			path = PlacesDataModel.xcdatamodeld;
+			sourceTree = "<group>";
+			versionGroupType = wrapper.xcdatamodel;
+		};
+/* End XCVersionGroup section */
 	};
 	rootObject = 9D67109E2E50CF3F00917431 /* Project object */;
 }

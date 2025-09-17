@@ -6,13 +6,60 @@
 //
 
 import SwiftUI
-
 struct EventView: View {
+    @StateObject private var viewModel = EventViewModel()
+    
     var body: some View {
-        Text(/*@START_MENU_TOKEN@*/"Hello, World!"/*@END_MENU_TOKEN@*/)
+        NavigationView {
+            VStack {
+                if viewModel.isLoading {
+                    ProgressView("Loading...")
+                } else if let errorMessage = viewModel.errorMessage {
+                    Text(errorMessage)
+                        .foregroundColor(.red)
+                        .padding()
+                } else {
+                    Form {
+                        Section(header: Text("Add New Event")) {
+                            TextField("Event Title", text: $viewModel.title)
+                            DatePicker("Start Date", selection: $viewModel.startDate, displayedComponents: [.date, .hourAndMinute])
+                            DatePicker("End Date", selection: $viewModel.endDate, displayedComponents: [.date, .hourAndMinute])
+                            Button("Add Event") {
+                                viewModel.addEvent()
+                            }
+                            .disabled(viewModel.title.isEmpty || viewModel.startDate >= viewModel.endDate)
+                        }
+                        
+                        Section(header: Text("Upcoming Events")) {
+                            List(viewModel.events) { event in
+                                VStack(alignment: .leading) {
+                                    Text(event.title)
+                                        .font(.headline)
+                                    Text("Start: \(event.startDate, formatter: dateFormatter)")
+                                    Text("End: \(event.endDate, formatter: dateFormatter)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Trips Events")
+            .onAppear {
+                viewModel.requestAccess()
+            }
+        }
     }
 }
 
-#Preview {
-    EventView()
+private let dateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
+    return formatter
+}()
+
+struct EventView_Previews: PreviewProvider {
+    static var previews: some View {
+        EventView()
+    }
 }
