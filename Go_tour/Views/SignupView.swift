@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SignupView: View {
     @ObservedObject var viewModel: AuthViewModel
-    @State private var navigateToSignin = false // State to trigger navigation to SigninView
+    @State private var navigateToSignin = false
     
     var body: some View {
         NavigationStack {
@@ -11,7 +11,7 @@ struct SignupView: View {
                     .font(.largeTitle)
                     .padding()
                 
-                // Name TextField with Icon
+               
                 HStack {
                     Image("user")
                         .resizable()
@@ -23,7 +23,7 @@ struct SignupView: View {
                 }
                 .padding(.horizontal)
                 
-                // Password SecureField with Icon
+               
                 HStack {
                     Image("password")
                         .resizable()
@@ -35,7 +35,7 @@ struct SignupView: View {
                 }
                 .padding(.horizontal)
                 
-                // Re-enter Password SecureField with Icon
+                
                 HStack {
                     Image("password")
                         .resizable()
@@ -73,7 +73,7 @@ struct SignupView: View {
                     .disabled(viewModel.name.isEmpty || viewModel.password.isEmpty || (viewModel.reenterPassword ?? "").isEmpty)
                 }
                 
-                // Navigation to SigninView
+              
                 HStack {
                     Text("Already Have Account? ")
                         .foregroundColor(.black)

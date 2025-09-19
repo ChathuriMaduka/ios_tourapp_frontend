@@ -1,33 +1,35 @@
 import SwiftUI
 import EventKit
-import UserNotifications
 
 struct AddTripView: View {
     @Environment(\.presentationMode) var presentationMode
     @ObservedObject var viewModel: TripViewModel
+    @StateObject private var notificationManager = NotificationManager.shared
     @State private var tripName = ""
     @State private var destination = ""
     @State private var startDate = Date()
     @State private var endDate = Date()
     @State private var planNote = ""
     @State private var saveToCalendar = false
+    @State private var enableNotifications = true
     @State private var showingStartDatePicker = false
     @State private var showingEndDatePicker = false
     @State private var isSaving = false
     
-    // Calendar and Notification-related state
+
+    @Environment(\.dismiss) private var dismiss     //navigation property
+  
     @State private var eventStore = EKEventStore()
     @State private var showingCalendarPermissionAlert = false
     @State private var calendarPermissionMessage = ""
-    @State private var showingNotificationPermissionAlert = false
-    @State private var notificationPermissionMessage = ""
 
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
                 HStack {
                     Button(action: {
-                        presentationMode.wrappedValue.dismiss()
+                
+                        dismiss()
                     }) {
                         Image(systemName: "chevron.left")
                             .foregroundColor(.appDarkGray)
@@ -56,13 +58,13 @@ struct AddTripView: View {
                             placeholder: "Trip Name",
                             text: $tripName
                         )
-                        .focused($focusField, equals: .tripName) // Tie to focus state
+                        .focused($focusField, equals: .tripName)
 
                         CustomTextField(
                             placeholder: "Destination",
                             text: $destination
                         )
-                        .focused($focusField, equals: .destination) // Tie to focus state
+                        .focused($focusField, equals: .destination)
 
                         CustomDateField(
                             placeholder: "Start Date",
@@ -80,10 +82,11 @@ struct AddTripView: View {
                             placeholder: "Any initial plan or note",
                             text: $planNote
                         )
-                        .focused($focusField, equals: .planNote) // Tie to focus state
+                        .focused($focusField, equals: .planNote)
 
+                        // calendar toggle for main trip event
                         HStack {
-                            Text("Save to Calendar")
+                            Text("Save Trip to Calendar")
                                 .font(.appSecondaryTitleRegular)
                                 .foregroundColor(.appBlack)
                             
@@ -91,7 +94,7 @@ struct AddTripView: View {
                             
                             Toggle("", isOn: $saveToCalendar)
                                 .toggleStyle(SwitchToggleStyle(tint: .appSignup))
-                                .onChange(of: saveToCalendar) { oldValue, newValue in
+                                .onChange(of: saveToCalendar) { _, newValue in
                                     if newValue {
                                         requestCalendarPermission()
                                     }
@@ -99,6 +102,58 @@ struct AddTripView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
+                        
+                        // EventKit notification toggle
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Trip Reminder Notifications")
+                                    .font(.appSecondaryTitleRegular)
+                                    .foregroundColor(.appBlack)
+                                
+                                Text("Creates calendar events with alarms for trip reminders")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.appDarkGray)
+                            }
+                            
+                            Spacer()
+                            
+                            Toggle("", isOn: $enableNotifications)
+                                .toggleStyle(SwitchToggleStyle(tint: .appSignup))
+                                .onChange(of: enableNotifications) { _, newValue in
+                                    if newValue && !notificationManager.hasCalendarPermission() {
+                                        requestCalendarPermission()
+                                    }
+                                }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        
+                        // Permission status info
+                        if enableNotifications {
+                            HStack {
+                                Image(systemName: notificationManager.hasCalendarPermission() ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundColor(notificationManager.hasCalendarPermission() ? .green : .orange)
+                                
+                                Text(notificationManager.hasCalendarPermission() ? "Calendar access granted" : "Calendar access needed for notifications")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.appDarkGray)
+                                
+                                Spacer()
+                                
+                                if !notificationManager.hasCalendarPermission() {
+                                    Button("Settings") {
+                                        openAppSettings()
+                                    }
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.appSignup)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Color.appSignup.opacity(0.1))
+                            .cornerRadius(8)
+                            .padding(.horizontal, 16)
+                        }
                         
                         if let error = viewModel.errorMessage {
                             Text(error)
@@ -130,29 +185,20 @@ struct AddTripView: View {
                 isPresented: $showingEndDatePicker
             )
         }
-        .alert("Calendar Access", isPresented: $showingCalendarPermissionAlert) {
+        .alert("Calendar Access Required", isPresented: $showingCalendarPermissionAlert) {
             if calendarPermissionMessage.contains("Settings") {
                 Button("Open Settings") {
                     openAppSettings()
                 }
-                Button("Cancel", role: .cancel) { }
+                Button("Cancel", role: .cancel) {
+                    enableNotifications = false
+                    saveToCalendar = false
+                }
             } else {
                 Button("OK") { }
             }
         } message: {
             Text(calendarPermissionMessage)
-        }
-        .alert("Notification Access", isPresented: $showingNotificationPermissionAlert) {
-            if notificationPermissionMessage.contains("Settings") {
-                Button("Open Settings") {
-                    openAppSettings()
-                }
-                Button("Cancel", role: .cancel) { }
-            } else {
-                Button("OK") { }
-            }
-        } message: {
-            Text(notificationPermissionMessage)
         }
         .overlay(
             VStack {
@@ -178,16 +224,14 @@ struct AddTripView: View {
         .onAppear {
             print("AddTripView appeared - userId: \(String(describing: viewModel.userId)), token: \(viewModel.isTokenAvailable() ? "set" : "empty")")
             viewModel.errorMessage = nil
-            requestNotificationPermission()
-            // Optionally set initial focus
-            focusField = .tripName // Focus on tripName by default
+            focusField = .tripName
         }
     }
 
-    // Focus state to manage which field is active
+    //state focuisng
     @FocusState private var focusField: Field?
 
-    // Enum for focus states
+   
     enum Field: Hashable {
         case tripName
         case destination
@@ -204,111 +248,91 @@ struct AddTripView: View {
     
     private func requestCalendarPermission() {
         if #available(iOS 17.0, *) {
-            switch EKEventStore.authorizationStatus(for: .event) {
+            let status = EKEventStore.authorizationStatus(for: .event)
+            print("iOS 17+ Calendar status: \(status)")
+            switch status {
             case .notDetermined:
+                print("Requesting full access to calendar (iOS 17+)")
                 eventStore.requestFullAccessToEvents { granted, error in
                     DispatchQueue.main.async {
                         if granted {
-                            self.calendarPermissionMessage = "Calendar access granted! Your trip will be saved to your calendar."
+                            self.calendarPermissionMessage = "Calendar access granted! Notifications and events will be created."
                         } else {
+                            self.enableNotifications = false
                             self.saveToCalendar = false
-                            self.calendarPermissionMessage = "Calendar access denied. Please enable calendar access in Settings to save your trip to calendar."
+                            self.calendarPermissionMessage = "Calendar access is required for notifications. Please enable in Settings > Privacy & Security > Calendars."
                         }
                         self.showingCalendarPermissionAlert = true
+                        print("Permission request completed with granted: \(granted)")
                     }
                 }
             case .denied, .restricted:
+                print("Calendar access denied or restricted (iOS 17+)")
+                enableNotifications = false
                 saveToCalendar = false
                 calendarPermissionMessage = "Calendar access is denied. Please go to Settings > Privacy & Security > Calendars to enable access."
                 showingCalendarPermissionAlert = true
             case .fullAccess:
-                // Calendar access already granted - no action needed
+                print("Calendar access already granted (fullAccess) (iOS 17+)")
                 break
             case .writeOnly:
-                // Write-only access is sufficient for adding events
+                print("Calendar access granted with writeOnly (iOS 17+)")
+                break
+            case .authorized:
+                print("Calendar access already granted (authorized) (iOS 17+)")
                 break
             @unknown default:
+                print("Unknown calendar authorization status (iOS 17+)")
+                enableNotifications = false
                 saveToCalendar = false
-                calendarPermissionMessage = "Unable to access calendar. Please try again."
+                calendarPermissionMessage = "Unable to access calendar due to an unknown status. Please try again."
                 showingCalendarPermissionAlert = true
             }
         } else {
-            // Fallback for iOS versions before 17.0
             let status = EKEventStore.authorizationStatus(for: .event)
+            print("Pre-iOS 17 Calendar status: \(status)")
             switch status {
             case .notDetermined:
+                print("Requesting access to calendar (pre-iOS 17)")
                 eventStore.requestAccess(to: .event) { granted, error in
                     DispatchQueue.main.async {
                         if granted {
-                            self.calendarPermissionMessage = "Calendar access granted! Your trip will be saved to your calendar."
+                            self.calendarPermissionMessage = "Calendar access granted! Notifications and events will be created."
                         } else {
+                            self.enableNotifications = false
                             self.saveToCalendar = false
-                            self.calendarPermissionMessage = "Calendar access denied. Please enable calendar access in Settings to save your trip to calendar."
+                            self.calendarPermissionMessage = "Calendar access is required for notifications. Please enable in Settings."
                         }
                         self.showingCalendarPermissionAlert = true
+                        print("Permission request completed with granted: \(granted)")
                     }
                 }
             case .denied, .restricted:
+                print("Calendar access denied or restricted (pre-iOS 17)")
+                enableNotifications = false
                 saveToCalendar = false
                 calendarPermissionMessage = "Calendar access is denied. Please go to Settings > Privacy & Security > Calendars to enable access."
                 showingCalendarPermissionAlert = true
             case .authorized:
-                // Calendar access already granted - no action needed
+                print("Calendar access already granted (authorized) (pre-iOS 17)")
                 break
             case .fullAccess:
-                // iOS 17.0+ case that might appear in older iOS versions due to compilation
+                print("Calendar access already granted (fullAccess) (pre-iOS 17)")
                 break
             case .writeOnly:
-                // iOS 17.0+ case that might appear in older iOS versions due to compilation
+                print("Calendar access granted with writeOnly (pre-iOS 17)")
                 break
             @unknown default:
+                print("Unknown calendar authorization status (pre-iOS 17)")
+                enableNotifications = false
                 saveToCalendar = false
-                calendarPermissionMessage = "Unable to access calendar. Please try again."
+                calendarPermissionMessage = "Unable to access calendar due to an unknown status. Please try again."
                 showingCalendarPermissionAlert = true
             }
         }
     }
     
-    private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
-            DispatchQueue.main.async {
-                if granted {
-                    notificationPermissionMessage = "Notification access granted! You will receive trip reminders."
-                } else if let error = error {
-                    notificationPermissionMessage = "Notification access denied due to error: \(error.localizedDescription). Please enable notifications in Settings."
-                } else {
-                    notificationPermissionMessage = "Notification access denied. Please go to Settings > Notifications to enable access."
-                }
-                if !granted && !notificationPermissionMessage.isEmpty {
-                    showingNotificationPermissionAlert = true
-                }
-            }
-        }
-    }
-    
-    private func scheduleTripNotification() {
-        let content = UNMutableNotificationContent()
-        content.title = "Trip Reminder"
-        content.body = "Your trip to \(destination) starts tomorrow! Don't forget to check your itinerary."
-        content.sound = UNNotificationSound.default
-
-        let triggerDate = Calendar.current.date(byAdding: .day, value: -1, to: startDate)
-        guard let triggerDate = triggerDate else { return }
-        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: triggerDate)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger)
-
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error = error {
-                print("Failed to schedule notification: \(error.localizedDescription)")
-            } else {
-                print("Notification scheduled successfully for \(destination)")
-            }
-        }
-    }
-    
-    private func addToCalendar() -> Bool {
+    private func addTripToMainCalendar() -> Bool {
         if #available(iOS 17.0, *) {
             let status = EKEventStore.authorizationStatus(for: .event)
             guard status == .fullAccess || status == .writeOnly else {
@@ -322,6 +346,7 @@ struct AddTripView: View {
             }
         }
         
+        //add trip to clander
         let event = EKEvent(eventStore: eventStore)
         event.title = "\(tripName) - \(destination)"
         event.startDate = startDate
@@ -339,10 +364,10 @@ struct AddTripView: View {
         
         do {
             try eventStore.save(event, span: .thisEvent)
-            print("Calendar event created successfully")
+            print("Main trip event created successfully in default calendar")
             return true
         } catch {
-            print("Failed to save event to calendar: \(error.localizedDescription)")
+            print("Failed to save trip event to calendar: \(error.localizedDescription)")
             return false
         }
     }
@@ -370,20 +395,18 @@ struct AddTripView: View {
                 if success {
                     print("Trip saved successfully")
                     
-                    // Add to calendar if toggle is enabled and we have permission
-                    if saveToCalendar {
-                        let calendarSuccess = addToCalendar()
+                    // Add main trip event to default calendar if toggle is enabled
+                    if saveToCalendar && notificationManager.hasCalendarPermission() {
+                        let calendarSuccess = addTripToMainCalendar()
                         if calendarSuccess {
-                            print("Trip also added to calendar")
+                            print("Trip also added to default calendar")
                         } else {
-                            print("Failed to add trip to calendar")
+                            print("Failed to add trip to default calendar")
                         }
                     }
                     
-                    // Schedule notification
-                    scheduleTripNotification()
                     
-                    presentationMode.wrappedValue.dismiss()
+                    dismiss()
                 } else {
                     print("Save failed with error: \(String(describing: viewModel.errorMessage))")
                 }
@@ -392,7 +415,6 @@ struct AddTripView: View {
     }
 }
 
-// FIXED Custom Components
 struct CustomTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -428,7 +450,6 @@ struct CustomTextArea: View {
                 .background(Color.clear)
                 .scrollContentBackground(.hidden)
                 .onTapGesture {
-                    // Ensure focus by forcing a tap
                     UIApplication.shared.sendAction(#selector(UIResponder.becomeFirstResponder), to: nil, from: nil, for: nil)
                 }
             
@@ -438,7 +459,7 @@ struct CustomTextArea: View {
                     .foregroundColor(.appTextGray)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 16)
-                    .allowsHitTesting(false) // Prevent placeholder from blocking input
+                    .allowsHitTesting(false)
             }
         }
     }

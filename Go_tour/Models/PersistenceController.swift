@@ -1,7 +1,14 @@
+//
+//  Event.swift
+//  Go_tour
+//
+//  Created by Chathuri Maduka on 2025-08-25.
+//
+
 import CoreData
 import Foundation
 
-// MARK: - Core Data Stack
+
 class PersistenceController {
     static let shared = PersistenceController()
 
@@ -34,10 +41,9 @@ class PersistenceController {
     }
 }
 
-// MARK: - Helper Extensions for PlaceEntity
+
 extension PersistenceController {
     
-    // Helper method to create PlaceEntity from PlaceModel
     static func createPlaceEntity(from place: PlaceModel, in context: NSManagedObjectContext) -> NSManagedObject {
         let entity = NSEntityDescription.entity(forEntityName: "PlaceEntity", in: context)!
         let placeEntity = NSManagedObject(entity: entity, insertInto: context)
@@ -57,7 +63,6 @@ extension PersistenceController {
         return placeEntity
     }
     
-    // Helper method to convert NSManagedObject to PlaceModel
     static func placeModel(from managedObject: NSManagedObject) -> PlaceModel {
         let name = managedObject.value(forKey: "name") as? String ?? ""
         let categoryString = managedObject.value(forKey: "category") as? String ?? "Museum"

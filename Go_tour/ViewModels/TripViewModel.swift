@@ -1,5 +1,13 @@
 import Foundation
 import Combine
+import EventKit
+
+private extension String {
+    func paddingToBase64() -> String {
+        let paddingLength = (4 - (count % 4)) % 4
+        return self + String(repeating: "=", count: paddingLength)
+    }
+}
 
 class TripViewModel: ObservableObject {
     @Published var trips: [Trip] = []
@@ -11,8 +19,12 @@ class TripViewModel: ObservableObject {
 
     init(token: String) {
         self.token = token
+        print("Initialized with token: \(token)")
         if let decodedUserId = decodeUserId(from: token) {
             self.userId = decodedUserId
+            print("Decoded userId: \(decodedUserId)")
+        } else {
+            print("Failed to decode userId from token")
         }
         fetchTrips()
     }
@@ -20,7 +32,7 @@ class TripViewModel: ObservableObject {
     private func decodeUserId(from token: String) -> String? {
         let parts = token.split(separator: ".")
         guard parts.count == 3 else { return nil }
-        if let payloadData = Data(base64Encoded: String(parts[1]), options: .ignoreUnknownCharacters),
+        if let payloadData = Data(base64Encoded: String(parts[1]).paddingToBase64(), options: .ignoreUnknownCharacters),
            let json = try? JSONSerialization.jsonObject(with: payloadData, options: []),
            let payloadDict = json as? [String: Any] {
             return payloadDict["userId"] as? String
@@ -30,10 +42,12 @@ class TripViewModel: ObservableObject {
 
     func fetchTrips() {
         guard !token.isEmpty else {
+            print("Authentication token is missing")
             errorMessage = "Authentication token is missing"
             return
         }
         guard let url = URL(string: "\(baseURL)/trips") else {
+            print("Invalid URL constructed from baseURL: \(baseURL)")
             errorMessage = "Invalid URL"
             return
         }
@@ -42,41 +56,84 @@ class TripViewModel: ObservableObject {
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-        trips.removeAll() // Clear existing trips to prevent duplicates
+        trips.removeAll()
         print("Fetching trips...")
 
-        URLSession.shared.dataTaskPublisher(for: request)
-            .tryMap { data, response -> Data in
-                if let httpResponse = response as? HTTPURLResponse {
-                    print("HTTP Status Code (fetch): \(httpResponse.statusCode)")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    print("Network error: \(error.localizedDescription)")
+                    self?.errorMessage = "Network error: \(error.localizedDescription)"
+                    return
                 }
-                return data
+                
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    print("Invalid response type")
+                    self?.errorMessage = "Invalid response"
+                    return
+                }
+                
+                print("HTTP Status Code (fetch): \(httpResponse.statusCode)")
+                
+                guard let data = data else {
+                    print("No data received")
+                    self?.errorMessage = "No data received"
+                    return
+                }
+                
+                let rawString = String(data: data, encoding: .utf8) ?? "Unable to convert data to string"
+                print("Raw backend response (fetch): \(rawString)")
+                
+              
+                if httpResponse.statusCode == 404 {
+                    print("No trips found for user")
+                    self?.trips = []
+                    self?.errorMessage = nil
+                    return
+                }
+                
+               
+                guard (200...299).contains(httpResponse.statusCode) else {
+                    print("HTTP error: \(httpResponse.statusCode)")
+                    self?.errorMessage = "Server error: \(httpResponse.statusCode)"
+                    return
+                }
+                
+             
+                do {
+                    let decoder = self?.createJSONDecoder() ?? JSONDecoder()
+                    let response = try decoder.decode(TripsResponse.self, from: data)
+                    print("Successfully decoded \(response.trips.count) trips")
+                    self?.trips = response.trips
+                    self?.errorMessage = nil
+                    
+                    // Only schedule notifications if we have trips and calendar permission
+                    if !response.trips.isEmpty && NotificationManager.shared.hasCalendarPermission() {
+                        DispatchQueue.global(qos: .background).async {
+                            NotificationManager.shared.scheduleAllTripNotifications(for: response.trips)
+                        }
+                    }
+                } catch let decodingError {
+                    print("Decoding error: \(decodingError)")
+                    if let decodingError = decodingError as? DecodingError {
+                        print("Detailed decoding error: \(decodingError)")
+                        switch decodingError {
+                        case .keyNotFound(let key, let context):
+                            print("Key '\(key)' not found: \(context.debugDescription)")
+                        case .typeMismatch(let type, let context):
+                            print("Type '\(type)' mismatch: \(context.debugDescription)")
+                        case .valueNotFound(let value, let context):
+                            print("Value '\(value)' not found: \(context.debugDescription)")
+                        case .dataCorrupted(let context):
+                            print("Data corrupted: \(context.debugDescription)")
+                        @unknown default:
+                            print("Unknown decoding error")
+                        }
+                    }
+                    self?.errorMessage = "Failed to decode trips data"
+                }
             }
-            .decode(type: APIResponse.self, decoder: createJSONDecoder())
-            .receive(on: DispatchQueue.main)
-            .sink(receiveCompletion: { [weak self] completion in
-                if case .failure(let error) = completion {
-                    URLSession.shared.dataTask(with: request) { rawData, response, _ in
-                        if let rawData = rawData, let rawString = String(data: rawData, encoding: .utf8) {
-                            print("Raw backend response (fetch): \(rawString)")
-                        }
-                        if let httpResponse = response as? HTTPURLResponse {
-                            print("HTTP Status Code (fetch): \(httpResponse.statusCode)")
-                        }
-                        if let decodingError = error as? DecodingError {
-                            print("Decoding Error Details (fetch): \(decodingError)")
-                        }
-                        DispatchQueue.main.async {
-                            self?.errorMessage = "Failed to fetch trips: \(error.localizedDescription)"
-                        }
-                    }.resume()
-                }
-            }, receiveValue: { [weak self] response in
-                self?.trips = response.trips
-                print("Fetched \(response.trips.count) trips: \(response.trips.map { $0.id })")
-                self?.errorMessage = nil
-            })
-            .store(in: &cancellables)
+        }.resume()
     }
 
     func addTrip(tripName: String, destination: String, startDate: Date, endDate: Date, planNote: String, completion: @escaping (Bool) -> Void = { _ in }) {
@@ -105,48 +162,65 @@ class TripViewModel: ObservableObject {
             request.httpBody = jsonData
             print("Sending trip data: \(String(data: jsonData, encoding: .utf8) ?? "Invalid JSON")")
 
-            URLSession.shared.dataTaskPublisher(for: request)
-                .tryMap { data, response -> Data in
-                    if let httpResponse = response as? HTTPURLResponse {
-                        print("HTTP Status Code (add): \(httpResponse.statusCode)")
-                        guard (200...299).contains(httpResponse.statusCode) else {
-                            throw URLError(.badServerResponse)
+            URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                DispatchQueue.main.async {
+                    if let error = error {
+                        print("Network error (add): \(error.localizedDescription)")
+                        self?.errorMessage = "Failed to add trip: \(error.localizedDescription)"
+                        completion(false)
+                        return
+                    }
+                    
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        self?.errorMessage = "Invalid response"
+                        completion(false)
+                        return
+                    }
+                    
+                    print("HTTP Status Code (add): \(httpResponse.statusCode)")
+                    
+                    guard let data = data else {
+                        self?.errorMessage = "No data received"
+                        completion(false)
+                        return
+                    }
+                    
+                    let rawString = String(data: data, encoding: .utf8) ?? "Unable to convert data to string"
+                    print("Raw backend response (add): \(rawString)")
+                    
+                    guard (200...299).contains(httpResponse.statusCode) else {
+                        self?.errorMessage = "Server error: \(httpResponse.statusCode)"
+                        completion(false)
+                        return
+                    }
+                    
+                    do {
+                        let decoder = self?.createJSONDecoder() ?? JSONDecoder()
+                        let response = try decoder.decode(SingleTripResponse.self, from: data)
+                        print("✅ API Call Completed - Trip: \(tripName), Response Trip ID: \(response.trip?.id ?? "nil")")
+                        if let newTrip = response.trip {
+                            self?.fetchTrips()
+                            self?.errorMessage = nil
+                            
+                            // Schedule EventKit notifications for the new trip
+                            if NotificationManager.shared.hasCalendarPermission() {
+                                DispatchQueue.global(qos: .background).async {
+                                    NotificationManager.shared.scheduleTripNotifications(for: newTrip)
+                                }
+                            }
+                            
+                            completion(true)
+                        } else {
+                            self?.errorMessage = "Trip addition failed (no trip in response)"
+                            completion(false)
                         }
-                    }
-                    return data
-                }
-                .decode(type: SingleTripResponse.self, decoder: createJSONDecoder())
-                .receive(on: DispatchQueue.main)
-                .sink(receiveCompletion: { [weak self] publisherCompletion in
-                    if case .failure(let error) = publisherCompletion {
-                        URLSession.shared.dataTask(with: request) { rawData, response, _ in
-                            if let rawData = rawData, let rawString = String(data: rawData, encoding: .utf8) {
-                                print("Raw backend response (add): \(rawString)")
-                            }
-                            if let httpResponse = response as? HTTPURLResponse {
-                                print("HTTP Status Code (add): \(httpResponse.statusCode)")
-                            }
-                            if let decodingError = error as? DecodingError {
-                                print("Decoding Error Details (add): \(decodingError)")
-                            }
-                            DispatchQueue.main.async {
-                                self?.errorMessage = "Failed to add trip: \(error.localizedDescription)"
-                                completion(false)
-                            }
-                        }.resume()
-                    }
-                }, receiveValue: { [weak self] response in
-                    print("✅ API Call Completed - Trip: \(tripName), Response Trip ID: \(response.trip?.id ?? "nil")")
-                    if response.trip != nil {
-                        self?.fetchTrips()
-                        self?.errorMessage = nil
-                        completion(true)
-                    } else {
-                        self?.errorMessage = "Trip addition failed (no trip in response)"
+                    } catch {
+                        print("Decoding error (add): \(error)")
+                        self?.errorMessage = "Failed to decode response"
                         completion(false)
                     }
-                })
-                .store(in: &cancellables)
+                }
+            }.resume()
         } catch {
             self.errorMessage = "Encoding error: \(error.localizedDescription)"
             completion(false)
@@ -176,43 +250,63 @@ class TripViewModel: ObservableObject {
             request.httpBody = jsonData
             print("Updating trip ID: \(tripId) with data: \(String(data: jsonData, encoding: .utf8) ?? "Invalid JSON")")
 
-            URLSession.shared.dataTaskPublisher(for: request)
-                .tryMap { data, response -> Data in
-                    if let httpResponse = response as? HTTPURLResponse {
-                        print("HTTP Status Code (update): \(httpResponse.statusCode)")
-                        guard (200...299).contains(httpResponse.statusCode) else {
-                            throw URLError(.badServerResponse)
+            URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                DispatchQueue.main.async {
+                    if let error = error {
+                        print("Network error (update): \(error.localizedDescription)")
+                        self?.errorMessage = "Failed to update trip: \(error.localizedDescription)"
+                        completion(false)
+                        return
+                    }
+                    
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        self?.errorMessage = "Invalid response"
+                        completion(false)
+                        return
+                    }
+                    
+                    print("HTTP Status Code (update): \(httpResponse.statusCode)")
+                    
+                    guard let data = data else {
+                        self?.errorMessage = "No data received"
+                        completion(false)
+                        return
+                    }
+                    
+                    let rawString = String(data: data, encoding: .utf8) ?? "Unable to convert data to string"
+                    print("Raw backend response (update): \(rawString)")
+                    
+                    guard (200...299).contains(httpResponse.statusCode) else {
+                        self?.errorMessage = "Server error: \(httpResponse.statusCode)"
+                        completion(false)
+                        return
+                    }
+                    
+                    do {
+                        let decoder = self?.createJSONDecoder() ?? JSONDecoder()
+                        let response = try decoder.decode(SingleTripResponse.self, from: data)
+                        print("Trip updated successfully: \(tripId), Response Trip ID: \(response.trip?.id ?? "nil")")
+                        
+                        //clear old notification
+                        NotificationManager.shared.cancelTripNotifications(for: tripId)
+                        
+                        self?.fetchTrips()
+                        self?.errorMessage = nil
+                        
+                        if let updatedTrip = response.trip, NotificationManager.shared.hasCalendarPermission() {
+                            DispatchQueue.global(qos: .background).async {
+                                NotificationManager.shared.scheduleTripNotifications(for: updatedTrip)
+                            }
                         }
+                        
+                        completion(true)
+                    } catch {
+                        print("Decoding error (update): \(error)")
+                        self?.errorMessage = "Failed to decode response"
+                        completion(false)
                     }
-                    return data
                 }
-                .decode(type: SingleTripResponse.self, decoder: createJSONDecoder())
-                .receive(on: DispatchQueue.main)
-                .sink(receiveCompletion: { [weak self] publisherCompletion in
-                    if case .failure(let error) = publisherCompletion {
-                        URLSession.shared.dataTask(with: request) { rawData, response, _ in
-                            if let rawData = rawData, let rawString = String(data: rawData, encoding: .utf8) {
-                                print("Raw backend response (update): \(rawString)")
-                            }
-                            if let httpResponse = response as? HTTPURLResponse {
-                                print("HTTP Status Code (update): \(httpResponse.statusCode)")
-                            }
-                            if let decodingError = error as? DecodingError {
-                                print("Decoding Error Details (update): \(decodingError)")
-                            }
-                            DispatchQueue.main.async {
-                                self?.errorMessage = "Failed to update trip: \(error.localizedDescription)"
-                                completion(false)
-                            }
-                        }.resume()
-                    }
-                }, receiveValue: { [weak self] response in
-                    print("Trip updated successfully: \(tripId), Response Trip ID: \(response.trip?.id ?? "nil")")
-                    self?.fetchTrips()
-                    self?.errorMessage = nil
-                    completion(true)
-                })
-                .store(in: &cancellables)
+            }.resume()
         } catch {
             self.errorMessage = "Encoding error: \(error.localizedDescription)"
             completion(false)
@@ -236,42 +330,44 @@ class TripViewModel: ObservableObject {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         print("Deleting trip with ID: \(tripId)")
 
-        URLSession.shared.dataTaskPublisher(for: request)
-            .tryMap { data, response -> Data in
-                if let httpResponse = response as? HTTPURLResponse {
-                    print("HTTP Status Code (delete): \(httpResponse.statusCode)")
-                    guard (200...299).contains(httpResponse.statusCode) else {
-                        throw URLError(.badServerResponse)
-                    }
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    print("Network error (delete): \(error.localizedDescription)")
+                    self?.errorMessage = "Failed to delete trip: \(error.localizedDescription)"
+                    completion(false)
+                    return
                 }
-                return data
-            }
-            .receive(on: DispatchQueue.main)
-            .sink(receiveCompletion: { [weak self] publisherCompletion in
-                if case .failure(let error) = publisherCompletion {
-                    URLSession.shared.dataTask(with: request) { rawData, response, _ in
-                        if let rawData = rawData, let rawString = String(data: rawData, encoding: .utf8) {
-                            print("Raw backend response (delete): \(rawString)")
-                        }
-                        if let httpResponse = response as? HTTPURLResponse {
-                            print("HTTP Status Code (delete): \(httpResponse.statusCode)")
-                        }
-                        if let decodingError = error as? DecodingError {
-                            print("Decoding Error Details (delete): \(decodingError)")
-                        }
-                        DispatchQueue.main.async {
-                            self?.errorMessage = "Failed to delete trip: \(error.localizedDescription)"
-                            completion(false)
-                        }
-                    }.resume()
+                
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    self?.errorMessage = "Invalid response"
+                    completion(false)
+                    return
                 }
-            }, receiveValue: { [weak self] _ in
+                
+                print("HTTP Status Code (delete): \(httpResponse.statusCode)")
+                
+                if let data = data {
+                    let rawString = String(data: data, encoding: .utf8) ?? "Unable to convert data to string"
+                    print("Raw backend response (delete): \(rawString)")
+                }
+                
+                guard (200...299).contains(httpResponse.statusCode) else {
+                    self?.errorMessage = "Server error: \(httpResponse.statusCode)"
+                    completion(false)
+                    return
+                }
+                
                 print("Trip deleted successfully: \(tripId)")
+                
+                // Cancel EventKit notifications for deleted trip
+                NotificationManager.shared.cancelTripNotifications(for: tripId)
+                
                 self?.fetchTrips()
                 self?.errorMessage = nil
                 completion(true)
-            })
-            .store(in: &cancellables)
+            }
+        }.resume()
     }
 
     private func createJSONEncoder() -> JSONEncoder {
@@ -285,14 +381,39 @@ class TripViewModel: ObservableObject {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let dateString = try container.decode(String.self)
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            if let date = formatter.date(from: dateString) {
-                return date
+            
+            let formatters = [
+                {
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                    return formatter
+                }(),
+                {
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                    return formatter
+                }(),
+                {
+                    let formatter = ISO8601DateFormatter()
+                    return formatter
+                }()
+            ]
+            
+            for formatter in formatters {
+                if let date = (formatter as? DateFormatter)?.date(from: dateString) {
+                    return date
+                } else if let iso8601Formatter = formatter as? ISO8601DateFormatter,
+                          let date = iso8601Formatter.date(from: dateString) {
+                    return date
+                }
             }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date string does not match expected format: \(dateString)")
+            
+            print("Failed to parse date: \(dateString)")
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date string does not match expected formats: \(dateString)")
         }
         return decoder
     }
@@ -308,11 +429,37 @@ class TripViewModel: ObservableObject {
     func isTokenAvailable() -> Bool {
         !token.isEmpty
     }
+    
+    // notificaton using evenkit
+    func scheduleNotificationsForAllTrips() {
+        if NotificationManager.shared.hasCalendarPermission() {
+            DispatchQueue.global(qos: .background).async { [weak self] in
+                guard let trips = self?.trips else { return }
+                NotificationManager.shared.scheduleAllTripNotifications(for: trips)
+            }
+        }
+    }
+    
+    func scheduleNotifications(for trip: Trip) {
+        if NotificationManager.shared.hasCalendarPermission() {
+            DispatchQueue.global(qos: .background).async {
+                NotificationManager.shared.scheduleTripNotifications(for: trip)
+            }
+        }
+    }
+    
+    func cancelNotifications(for tripId: String) {
+        NotificationManager.shared.cancelTripNotifications(for: tripId)
+    }
+    
+    func hasCalendarPermission() -> Bool {
+        return NotificationManager.shared.hasCalendarPermission()
+    }
 }
 
-struct APIResponse: Codable {
+//data model
+struct TripsResponse: Codable {
     let trips: [Trip]
-    let trip: Trip?
 }
 
 struct SingleTripResponse: Codable {

@@ -6,18 +6,25 @@ struct TripView: View {
     @State private var searchText = ""
     @State private var isAddTripPresented = false
     @Environment(\.dismiss) var dismiss
+    var onNavigateToHome: (() -> Void)? = nil
 
-    init() {
+    init(onNavigateToHome: (() -> Void)? = nil) {
         let initialToken = UserDefaults.standard.string(forKey: "authToken") ?? ""
         _viewModel = StateObject(wrappedValue: TripViewModel(token: initialToken))
+        self.onNavigateToHome = onNavigateToHome
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button(action: {
-                    print("Back button tapped")
+                    print("Back button tapped - navigating to home")
                     dismiss()
+                    if let onNavigateToHome = onNavigateToHome {
+                        onNavigateToHome()
+                    } else {
+                        NotificationCenter.default.post(name: NSNotification.Name("NavigateToHome"), object: nil)
+                    }
                 }) {
                     Image(systemName: "chevron.left")
                         .foregroundColor(.appDarkGray)
@@ -26,7 +33,7 @@ struct TripView: View {
                 
                 Spacer()
                 
-                Text("Today")
+                Text("My Trips")
                     .font(.appMainTitleBold)
                     .foregroundColor(.appBlack)
                 
@@ -44,7 +51,7 @@ struct TripView: View {
                     .foregroundColor(.appSignup)
                     .font(.system(size: 16))
                 
-                TextField("", text: $searchText)
+                TextField("Search trips...", text: $searchText)
                     .font(.appInputValueRegular)
                     .foregroundColor(.appBlack)
             }
@@ -72,7 +79,7 @@ struct TripView: View {
                                 .padding(.top, 40)
                         }
                     } else {
-                        ForEach(groupedTrips, id: \.0) { timeGroup, trips in
+                        ForEach(filteredTrips, id: \.0) { timeGroup, trips in
                             VStack(alignment: .leading, spacing: 0) {
                                 HStack {
                                     Text(timeGroup)
@@ -152,9 +159,24 @@ struct TripView: View {
         }
     }
     
+    private var filteredTrips: [(String, [Trip])] {
+        let tripsToShow = searchText.isEmpty ? groupedTrips : searchTrips()
+        return tripsToShow
+    }
+    
+    private func searchTrips() -> [(String, [Trip])] {
+        let filtered = groupedTrips.compactMap { timeGroup, trips in
+            let matchingTrips = trips.filter { trip in
+                trip.tripName.localizedCaseInsensitiveContains(searchText) ||
+                trip.planNote.localizedCaseInsensitiveContains(searchText)
+            }
+            return matchingTrips.isEmpty ? nil : (timeGroup, matchingTrips)
+        }
+        return filtered
+    }
+    
     private var groupedTrips: [(String, [Trip])] {
         let calendar = Calendar.current
-        _ = Date() // Remove unused 'now' variable
         
         // Remove duplicates by filtering unique trip IDs
         var seenIds = Set<String>()

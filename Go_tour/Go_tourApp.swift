@@ -1,4 +1,5 @@
 import SwiftUI
+import LocalAuthentication
 
 @main
 struct Go_tourApp: App {

@@ -12,13 +12,25 @@ struct TripDetailView: View {
     @State private var showingDeleteConfirmation = false
     @State private var showingStartDatePicker = false
     @State private var showingEndDatePicker = false
-    @Environment(\.presentationMode) var presentationMode
+    
+  
+    @Binding var selectedTab: Int
+    
+    @Environment(\.dismiss) private var dismiss
+
+    
+    init(viewModel: TripViewModel, trip: Trip, selectedTab: Binding<Int> = .constant(0)) {
+        self.viewModel = viewModel
+        self.trip = trip
+        self._selectedTab = selectedTab
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button(action: {
-                    presentationMode.wrappedValue.dismiss()
+                    print("TripDetailView back button tapped - forcing navigation to HomeView")
+                    forceNavigateToHome()
                 }) {
                     Image(systemName: "chevron.left")
                         .foregroundColor(.gray)
@@ -55,7 +67,7 @@ struct TripDetailView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if isEditing {
-                        // Use the shared components with different names
+                        
                         SharedCustomTextField(placeholder: "Trip Name", text: $editedTripName)
                         
                         SharedCustomTextField(placeholder: "Destination", text: $editedDestination)
@@ -122,6 +134,7 @@ struct TripDetailView: View {
         }
         .background(Color.white)
         .navigationBarHidden(true)
+        .navigationBarBackButtonHidden(true)
         .alert(isPresented: $showingDeleteConfirmation) {
             Alert(
                 title: Text("Confirm Delete"),
@@ -131,8 +144,8 @@ struct TripDetailView: View {
                     viewModel.deleteTrip(tripId: trip.id) { success in
                         DispatchQueue.main.async {
                             if success {
-                                print("Trip deleted, dismissing view")
-                                presentationMode.wrappedValue.dismiss()
+                                print("Trip deleted, navigating to home")
+                                forceNavigateToHome()
                             } else {
                                 print("Delete failed: \(String(describing: viewModel.errorMessage))")
                             }
@@ -169,6 +182,38 @@ struct TripDetailView: View {
             }
         }
     }
+    
+   
+    private func forceNavigateToHome() {
+        print("Forcing navigation to HomeView by setting selectedTab to 0")
+        
+        
+        selectedTab = 0
+        
+        
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("ForceNavigateHome"), object: nil)
+            NotificationCenter.default.post(name: NSNotification.Name("NavigateToHome"), object: nil)
+            NotificationCenter.default.post(name: NSNotification.Name("ResetToHome"), object: nil)
+        }
+        
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            dismiss()
+        }
+        
+       
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+               let window = windowScene.windows.first,
+               let tabBarController = window.rootViewController as? UITabBarController {
+                tabBarController.selectedIndex = 0
+                if let navController = tabBarController.selectedViewController as? UINavigationController {
+                    navController.popToRootViewController(animated: true)
+                }
+            }
+        }
+    }
 
     private func formatTimeRange(start: Date, end: Date) -> String {
         let formatter = DateFormatter()
@@ -188,9 +233,9 @@ struct TripDetailView: View {
         viewModel.updateTrip(tripId: trip.id, trip: tripInput) { success in
             DispatchQueue.main.async {
                 if success {
-                    print("Trip updated successfully, dismissing view")
+                    print("Trip updated successfully, navigating to home")
                     isEditing = false
-                    presentationMode.wrappedValue.dismiss()
+                    forceNavigateToHome()
                 } else {
                     print("Update failed: \(String(describing: viewModel.errorMessage))")
                 }
@@ -198,3 +243,4 @@ struct TripDetailView: View {
         }
     }
 }
+

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SplashView: View {
     @State private var isActive = false
-    @State private var opacity = 0.0 // For fade-in animation
+    @State private var opacity = 0.0
     
     var body: some View {
         ZStack {
@@ -14,8 +14,8 @@ struct SplashView: View {
             .edgesIgnoringSafeArea(.all)
             
             if isActive {
-                FaceIDView() // Navigate to FaceIDView after splash
-                    .environmentObject(AuthViewModel()) // Pass environment object
+                FaceIDView()
+                    .environmentObject(AuthViewModel())
             } else {
                 HStack(spacing: 10) {
                     Image("logo")

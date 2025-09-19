@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Custom identifiable type for alert
+
 struct AlertItem: Identifiable {
     let id = UUID()
     let title: Text
@@ -12,7 +12,7 @@ struct EditProfileView: View {
     @Environment(\.presentationMode) var presentationMode
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var name: String = ""
-    @State private var email: String = "" // Added email field
+    @State private var email: String = "" //
     @State private var location: String = ""
     @State private var showImagePicker = false
     @State private var selectedImage: UIImage? = nil
@@ -22,16 +22,16 @@ struct EditProfileView: View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 30) {
-                    // Header
+                  
                     Text("Edit Profile")
                         .font(.appMainTitleBold)
                         .foregroundColor(.appBlack)
                         .padding(.top, 20)
                     
-                    // Profile Image Section
+                   
                     ZStack {
                         if let image = selectedImage {
-                            // Show the selected image
+                    
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
@@ -39,7 +39,7 @@ struct EditProfileView: View {
                                 .clipShape(Circle())
                                 .overlay(Circle().stroke(Color.appBorderGray, lineWidth: 1))
                         } else if let profilePhotoFilename = authViewModel.profilePhoto, !profilePhotoFilename.isEmpty {
-                            // Show existing profile photo with cache busting
+                            
                             AsyncImage(url: URL(string: "http://localhost:3000/uploads/\(profilePhotoFilename)?cacheBuster=\(UUID().uuidString)")) { image in
                                 image
                                     .resizable()
@@ -57,7 +57,7 @@ struct EditProfileView: View {
                                     )
                             }
                         } else {
-                            // Show default placeholder
+                            
                             Circle()
                                 .fill(Color.appLightGray)
                                 .frame(width: 120, height: 120)
@@ -93,7 +93,7 @@ struct EditProfileView: View {
                     .frame(width: 120, height: 120)
                     .padding(.bottom, 20)
                     
-                    // Name Field
+                 
                     TextField("Name", text: $name)
                         .font(.appInputValueRegular)
                         .padding()
@@ -104,7 +104,6 @@ struct EditProfileView: View {
                                 .stroke(Color.appBorderGray, lineWidth: 1)
                         )
                     
-                    // NEW: Email Field
                     TextField("Email", text: $email)
                         .font(.appInputValueRegular)
                         .padding()
@@ -115,7 +114,7 @@ struct EditProfileView: View {
                                 .stroke(Color.appBorderGray, lineWidth: 1)
                         )
                     
-                    // Location Field
+        
                     TextField("Location", text: $location)
                         .font(.appInputValueRegular)
                         .padding()
@@ -126,7 +125,7 @@ struct EditProfileView: View {
                                 .stroke(Color.appBorderGray, lineWidth: 1)
                         )
                     
-                    // Save Button
+                  
                     Button(action: {
                         saveProfile()
                     }) {
@@ -143,7 +142,7 @@ struct EditProfileView: View {
                     .disabled(authViewModel.isLoading)
                     .opacity(authViewModel.isLoading ? 0.6 : 1.0)
                     
-                    // Show loading indicator
+                    
                     if authViewModel.isLoading {
                         ProgressView()
                             .foregroundColor(.appSignup)
@@ -190,7 +189,6 @@ struct EditProfileView: View {
         location = authViewModel.location
         selectedImage = authViewModel.selectedImage
         
-        // NEW: If no data in memory, fetch from server
         if authViewModel.name.isEmpty {
             authViewModel.fetchUserProfile()
         }

@@ -5,7 +5,9 @@ struct FaceIDView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var isUnlocked = false
     @State private var errorMessage: String?
-    @State private var isSkipped = false // State for skip action
+    @State private var isSkipped = false
+    @State private var selectedTab = 0
+    @State private var navigationPath = NavigationPath() 
     
     var body: some View {
         NavigationStack {
@@ -20,7 +22,7 @@ struct FaceIDView: View {
                         .padding()
                 }
                 
-                Spacer() // Push the button to the center vertically
+                Spacer()
                 
                 Button(action: authenticate) {
                     Image(systemName: "faceid")
@@ -31,25 +33,25 @@ struct FaceIDView: View {
                 }
                 .disabled(isUnlocked || isSkipped)
                 
-                Spacer() // Push the button to the center vertically
+                Spacer()
                 
                 if isUnlocked || isSkipped {
                     Text("Redirecting...")
-                        .foregroundColor(.appSignup) // Use appSignup
+                        .foregroundColor(.appSignup)
                 }
                 
-                Spacer() // Push the Skip button to the bottom
+                Spacer()
                 
                 Button(action: {
                     isSkipped = true
-                    print("Skip button pressed, isSkipped: \(isSkipped)") // Debug log
+                    print("Skip button pressed, isSkipped: \(isSkipped)")
                 }) {
                     HStack {
                         Text("Skip")
                             .font(.headline)
-                            .foregroundColor(.appSignup) // Use appSignup
+                            .foregroundColor(.appSignup)
                         Image(systemName: "arrow.right")
-                            .foregroundColor(.appSignup) // Use appSignup
+                            .foregroundColor(.appSignup)
                     }
                     .padding()
                     .frame(maxWidth: .infinity)
@@ -58,40 +60,55 @@ struct FaceIDView: View {
                 .disabled(isUnlocked || isSkipped)
                 .padding(.bottom, 20)
             }
-            
-            // Navigate to SigninView when isSkipped is true
             .navigationDestination(isPresented: $isSkipped) {
                 SigninView(viewModel: authViewModel)
             }
-            // Navigate to ContentView when isUnlocked is true
             .navigationDestination(isPresented: $isUnlocked) {
-                ContentView()
+                HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                    .environmentObject(authViewModel) // Pass authViewModel to HomeView
             }
         }
         .onAppear {
-            print("FaceIDView appeared") // Debug log
+            print("FaceIDView appeared")
         }
     }
     
     private func authenticate() {
         let context = LAContext()
-        let reason = "Unlock app with Face ID"
+        var authError: NSError?
         
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, error in
-            DispatchQueue.main.async {
-                if success {
-                    isUnlocked = true
-                    print("Authentication successful, isUnlocked: \(isUnlocked)") // Debug log
-                    if let token = UserDefaults.standard.string(forKey: "authToken") {
-                        authViewModel.saveToken(token)
-                        authViewModel.isAuthenticated = true
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) {
+            let reason = "Unlock app with Face ID"
+            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, error in
+                DispatchQueue.main.async {
+                    if success {
+                        handleSuccess()
+                    } else {
+                        handleFailure(error)
                     }
-                } else {
-                    errorMessage = error?.localizedDescription ?? "Authentication failed"
-                    print("Authentication failed: \(errorMessage ?? "Unknown error")") // Debug log
                 }
             }
+        } else {
+            errorMessage = authError?.localizedDescription ?? "Face ID not available"
+            print("Face ID not available: \(errorMessage ?? "Unknown error")")
         }
+    }
+    
+    private func handleSuccess() {
+        print("Authentication successful")
+        if let token = UserDefaults.standard.string(forKey: "authToken") {
+            authViewModel.saveToken(token)
+            authViewModel.isAuthenticated = true
+        }
+        // Trigger navigation to home
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            self.isUnlocked = true
+        }
+    }
+    
+    private func handleFailure(_ error: Error?) {
+        errorMessage = error?.localizedDescription ?? "Authentication failed"
+        print("Authentication failed: \(errorMessage ?? "Unknown error")")
     }
 }
 

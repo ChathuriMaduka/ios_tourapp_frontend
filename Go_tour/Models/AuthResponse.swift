@@ -16,7 +16,7 @@ struct UserProfile: Codable {
     let profilePhoto: String?
 }
 
-// NEW: Response struct for getUserProfile endpoint
+//responses for user enpoints
 struct UserProfileResponse: Codable {
     let user: UserProfileData
 }

@@ -1,7 +1,14 @@
+//
+//  Event.swift
+//  Go_tour
+//
+//  Created by Chathuri Maduka on 2025-08-25.
+//
+
 import Foundation
 import CoreLocation
 
-// MARK: - Place Data Model (Not Core Data)
+
 struct PlaceModel: Codable, Identifiable, Hashable {
     let id = UUID()
     let name: String
@@ -18,7 +25,7 @@ struct PlaceModel: Codable, Identifiable, Hashable {
         case name, category, description, imageName, coordinate, city, state, rating, isPopular
     }
     
-    // MARK: - Hashable Conformance
+   
     func hash(into hasher: inout Hasher) {
         hasher.combine(name)
         hasher.combine(city)
@@ -30,7 +37,7 @@ struct PlaceModel: Codable, Identifiable, Hashable {
     }
 }
 
-// MARK: - Coordinate Model
+
 struct Coordinate: Codable {
     let latitude: Double
     let longitude: Double
@@ -40,7 +47,6 @@ struct Coordinate: Codable {
     }
 }
 
-// MARK: - Place Category
 enum PlaceCategory: String, Codable, CaseIterable {
     case museum = "Museum"
     case park = "Park"
@@ -78,7 +84,7 @@ enum PlaceCategory: String, Codable, CaseIterable {
     }
 }
 
-// MARK: - Location Extensions
+
 extension PlaceModel {
     var fullLocation: String {
         return "\(city), \(state)"

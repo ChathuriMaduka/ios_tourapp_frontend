@@ -1,14 +1,11 @@
 import SwiftUI
 
-enum NavigationDestination: Hashable {
-    case faceIDView
-}
-
 struct ProfileView: View {
     @Environment(\.presentationMode) var presentationMode
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var showingEditProfile = false
     @State private var showingTripDiary = false
+    @State private var showingTrips = false  // Add this line
     @State private var showingSignOutAlert = false
     @State private var profileImageKey = UUID()
     @Binding var selectedTab: Int
@@ -18,7 +15,7 @@ struct ProfileView: View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 0) {
-                    // Header
+                   
                     HStack {
                         Button(action: {
                             selectedTab = 0
@@ -45,31 +42,6 @@ struct ProfileView: View {
                     .padding(.top, 10)
                     .padding(.bottom, 20)
                     
-                    // Debug info
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Debug Info:")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Text("Name: '\(authViewModel.name)'")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Text("Email: '\(authViewModel.email)'")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Text("Location: '\(authViewModel.location)'")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Text("Photo: '\(authViewModel.profilePhoto ?? "nil")'")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Text("Is Authenticated: \(authViewModel.isAuthenticated)")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 20)
-                    .opacity(0.7)
-                    
                     // Profile Image and Info Section
                     VStack(spacing: 20) {
                         ZStack {
@@ -85,37 +57,22 @@ struct ProfileView: View {
                                             .frame(width: 120, height: 120)
                                             .clipShape(Circle())
                                             .shadow(color: .black.opacity(0.1), radius: 10, x: 0, y: 5)
-                                    case .failure(let error):
+                                    case .failure:
                                         Circle()
                                             .fill(Color.red.opacity(0.3))
                                             .frame(width: 120, height: 120)
                                             .overlay(
-                                                VStack {
-                                                    Image(systemName: "exclamationmark.triangle")
-                                                        .foregroundColor(.red)
-                                                    Text("Failed to load")
-                                                        .font(.caption)
-                                                        .foregroundColor(.red)
-                                                }
+                                                Image(systemName: "exclamationmark.triangle")
+                                                    .foregroundColor(.red)
                                             )
-                                            .onAppear {
-                                                print("❌ Failed to load image: \(error)")
-                                                print("🔗 Image URL: \(imageURL)")
-                                            }
                                     case .empty:
                                         Circle()
                                             .fill(Color.appLightGray)
                                             .frame(width: 120, height: 120)
-                                            .overlay(
-                                                ProgressView()
-                                                    .foregroundColor(.appDarkGray)
-                                            )
+                                            .overlay(ProgressView().foregroundColor(.appDarkGray))
                                     @unknown default:
                                         EmptyView()
                                     }
-                                }
-                                .onAppear {
-                                    print("🖼️ Loading image: \(imageURL)")
                                 }
                             } else {
                                 Circle()
@@ -127,9 +84,6 @@ struct ProfileView: View {
                                             .foregroundColor(.appDarkGray)
                                     )
                                     .shadow(color: .black.opacity(0.1), radius: 10, x: 0, y: 5)
-                                    .onAppear {
-                                        print("📷 No profile photo, showing default")
-                                    }
                             }
                             
                             VStack {
@@ -180,17 +134,7 @@ struct ProfileView: View {
                     }
                     .padding(.bottom, 40)
                     
-                    // Refresh button for debugging
-                    Button("Refresh Profile Data") {
-                        print("🔄 Manual profile refresh triggered")
-                        authViewModel.fetchUserProfile()
-                    }
-                    .padding()
-                    .background(Color.blue.opacity(0.1))
-                    .cornerRadius(8)
-                    .padding(.bottom, 20)
-                    
-                    // Menu Options
+                   
                     VStack(spacing: 20) {
                         ProfileMenuButton(
                             title: "Edit Profile",
@@ -202,35 +146,15 @@ struct ProfileView: View {
                             showingEditProfile = true
                         }
                         
-                        NavigationLink(destination: TripView().navigationBarHidden(true)) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "map")
-                                    .font(.system(size: 18, weight: .medium))
-                                    .foregroundColor(.appSignup)
-                                    .frame(width: 24)
-                                
-                                Text("My Trips")
-                                    .font(.appButtonTitle)
-                                    .foregroundColor(.appSignup)
-                                
-                                Spacer()
-                                
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundColor(.appSignup)
-                            }
-                            .padding(.vertical, 18)
-                            .padding(.horizontal, 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color.clear)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .stroke(Color.appSignup, lineWidth: 1.5)
-                                    )
-                            )
+                        ProfileMenuButton(
+                            title: "My Trips",
+                            icon: "suitcase.fill",
+                            backgroundColor: Color.clear,
+                            textColor: .appSignup,
+                            borderColor: .appSignup
+                        ) {
+                            showingTrips = true
                         }
-                        .buttonStyle(PlainButtonStyle())
                         
                         ProfileMenuButton(
                             title: "Trip Diary",
@@ -279,18 +203,26 @@ struct ProfileView: View {
                 case .faceIDView:
                     FaceIDView()
                         .environmentObject(authViewModel)
+                case .map:
+                    MapView(selectedTab: $selectedTab, navigationPath: $navigationPath, tripViewModel: TripViewModel(token: ""))
+                        .environmentObject(authViewModel)
+               
+                default:
+                    EmptyView()
                 }
             }
             .sheet(isPresented: $showingEditProfile) {
                 EditProfileView()
                     .environmentObject(authViewModel)
                     .onDisappear {
-                        print("🔄 Edit profile dismissed, refreshing image")
                         profileImageKey = UUID()
                         URLCache.shared.removeAllCachedResponses()
-                        // Fetch fresh profile data
                         authViewModel.fetchUserProfile()
                     }
+            }
+            .sheet(isPresented: $showingTrips) {
+                TripView()
+                    .environmentObject(authViewModel)
             }
             .sheet(isPresented: $showingTripDiary) {
                 TripDiaryView()
@@ -304,17 +236,11 @@ struct ProfileView: View {
             } message: {
                 Text("Are you sure you want to sign out?")
             }
-            .onChange(of: authViewModel.profilePhoto) { oldValue, newValue in
-                print("🔄 Profile photo changed to: \(newValue ?? "nil")")
+            .onChange(of: authViewModel.profilePhoto) { _, _ in
                 profileImageKey = UUID()
             }
             .onAppear {
-                print("👁️ ProfileView appeared")
-                print("📊 Current data - Name: '\(authViewModel.name)', Photo: '\(authViewModel.profilePhoto ?? "nil")'")
-                
-                // If no data loaded, fetch it
                 if authViewModel.name.isEmpty && authViewModel.isAuthenticated {
-                    print("🔄 No profile data, fetching...")
                     authViewModel.fetchUserProfile()
                 }
             }
@@ -370,20 +296,7 @@ struct ProfileMenuButton: View {
 
 struct ProfileView_Previews: PreviewProvider {
     static var previews: some View {
-        Group {
-            ProfileView(selectedTab: .constant(4), navigationPath: .constant(NavigationPath()))
-                .environmentObject(AuthViewModel())
-                .previewDisplayName("Default State")
-            
-            ProfileView(selectedTab: .constant(4), navigationPath: .constant(NavigationPath()))
-                .environmentObject({
-                    let viewModel = AuthViewModel()
-                    viewModel.isAuthenticated = true
-                    viewModel.name = "Chathuri Maduka"
-                    viewModel.profilePhoto = "sample.jpg"
-                    return viewModel
-                }())
-                .previewDisplayName("Authenticated State")
-        }
+        ProfileView(selectedTab: .constant(4), navigationPath: .constant(NavigationPath()))
+            .environmentObject(AuthViewModel())
     }
 }

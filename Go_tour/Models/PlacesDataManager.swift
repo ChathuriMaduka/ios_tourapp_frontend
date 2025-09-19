@@ -2,7 +2,7 @@ import Foundation
 import CoreData
 import UIKit
 
-// MARK: - Core Data Places Manager
+//coredata
 class PlacesDataManager: ObservableObject {
     private let persistenceController = PersistenceController.shared
     @Published var places: [PlaceModel] = []
@@ -20,7 +20,7 @@ class PlacesDataManager: ObservableObject {
         generateSuggestedPlaces()
     }
     
-    // MARK: - Image Loading Helper
+
     private func findImageName(for baseName: String) -> String {
         let possibleNames = [
             baseName,
@@ -34,16 +34,16 @@ class PlacesDataManager: ObservableObject {
         
         for name in possibleNames {
             if UIImage(named: name) != nil {
-                print("✅ Found image: \(name) for \(baseName)")
+                print("Found image: \(name) for \(baseName)")
                 return name
             }
         }
         
-        print("❌ Image not found for: \(baseName), using fallback")
+        print("Image not found for: \(baseName), using fallback")
         return "images" // fallback to your existing "images" asset
     }
     
-    // MARK: - Core Data Operations
+  //operation of core data
     
     func loadPlacesFromCoreData() {
         let request = NSFetchRequest<NSManagedObject>(entityName: "PlaceEntity")
@@ -144,7 +144,7 @@ class PlacesDataManager: ObservableObject {
                 name: "Statue of Liberty",
                 category: .landmark,
                 description: "Iconic symbol of freedom and democracy",
-                imageName: findImageName(for: "statue_of_liberty"),
+                imageName: findImageName(for: "statue_liberty"),
                 coordinate: Coordinate(latitude: 40.6892, longitude: -74.0445),
                 city: "New York",
                 state: "NY",
@@ -155,7 +155,7 @@ class PlacesDataManager: ObservableObject {
                 name: "Golden Gate Bridge",
                 category: .landmark,
                 description: "Iconic suspension bridge in San Francisco",
-                imageName: findImageName(for: "goldengatebridge"),
+                imageName: findImageName(for: "golden_gate"),
                 coordinate: Coordinate(latitude: 37.8199, longitude: -122.4783),
                 city: "San Francisco",
                 state: "CA",
@@ -199,7 +199,7 @@ class PlacesDataManager: ObservableObject {
                 name: "Hollywood Walk of Fame",
                 category: .entertainment,
                 description: "Famous sidewalk with celebrity stars",
-                imageName: findImageName(for: "hollywood"),
+                imageName: findImageName(for: "hollywood_walk"),
                 coordinate: Coordinate(latitude: 34.1016, longitude: -118.3267),
                 city: "Los Angeles",
                 state: "CA",
@@ -210,7 +210,7 @@ class PlacesDataManager: ObservableObject {
                 name: "Yosemite National Park",
                 category: .nature,
                 description: "Famous national park with waterfalls and granite cliffs",
-                imageName: findImageName(for: "yosemite_national_park"),
+                imageName: findImageName(for: "yosemite_park"),
                 coordinate: Coordinate(latitude: 37.8651, longitude: -119.5383),
                 city: "Yosemite Valley",
                 state: "CA",
