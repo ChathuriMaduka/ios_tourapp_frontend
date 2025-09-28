@@ -1,101 +1,172 @@
 import Foundation
 import EventKit
-import SwiftUI
+import UserNotifications
+import Combine
 
+// Manages notifications, calendar events, and permissions for the app.
 class NotificationManager: ObservableObject {
     static let shared = NotificationManager()
     
     @Published var notifications: [TripNotification] = []
     @Published var unreadCount: Int = 0
-    
+    @Published var pushNotificationEnabled: Bool = false
+    @Published var calendarPermissionGranted: Bool = false
     private let eventStore = EKEventStore()
-    private var notificationCalendar: EKCalendar?
+    private let calendarQueue = DispatchQueue(label: "com.yourapp.calendarQueue", qos: .userInitiated)
     
     private init() {
         loadNotifications()
-        requestCalendarPermission()
+        updatePushNotificationStatus()
+        requestCalendarPermission { _ in }
     }
     
-    private func requestCalendarPermission() {
-        if #available(iOS 17.0, *) {
-            switch EKEventStore.authorizationStatus(for: .event) {
-            case .notDetermined:
-                eventStore.requestFullAccessToEvents { [weak self] granted, error in
-                    DispatchQueue.main.async {
-                        if granted {
-                            self?.createNotificationCalendar()
-                            print("EventKit permission granted")
-                        } else {
-                            print("EventKit permission denied: \(error?.localizedDescription ?? "Unknown error")")
-                        }
-                    }
-                }
-            case .fullAccess, .writeOnly:
-                createNotificationCalendar()
-            default:
-                print("EventKit permission restricted or denied")
-            }
-        } else {
-            switch EKEventStore.authorizationStatus(for: .event) {
-            case .notDetermined:
-                eventStore.requestAccess(to: .event) { [weak self] granted, error in
-                    DispatchQueue.main.async {
-                        if granted {
-                            self?.createNotificationCalendar()
-                            print("EventKit permission granted")
-                        } else {
-                            print("EventKit permission denied: \(error?.localizedDescription ?? "Unknown error")")
-                        }
-                    }
-                }
-            case .authorized:
-                createNotificationCalendar()
-            default:
-                print("EventKit permission restricted or denied")
-            }
+    
+// Loads notifications from UserDefaults.
+    func loadNotifications() {
+        guard let data = UserDefaults.standard.data(forKey: "eventkit_trip_notifications"),
+              let savedNotifications = try? JSONDecoder().decode([TripNotification].self, from: data) else {
+            print("No notifications found in UserDefaults")
+            self.notifications = []
+            updateUnreadCount()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.notifications = savedNotifications
+            self?.updateUnreadCount()
         }
     }
     
-    private func createNotificationCalendar() {
-        guard hasCalendarPermission() else {
-            print("No calendar permission available")
-            return
+// Adds a new notification and updates UserDefaults.
+    func addNotification(_ notification: TripNotification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.notifications.append(notification)
+            self.saveNotifications()
+            self.updateUnreadCount()
         }
-        
-        // Check if calendar already exists
-        if let existingCalendar = getNotificationCalendar() {
-            self.notificationCalendar = existingCalendar
-            return
+    }
+    
+    // Marks a notification as read by ID.
+    func markAsRead(_ id: UUID) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.notifications = self.notifications.map { notification in
+                var updated = notification
+                if notification.id == id {
+                    updated.isRead = true
+                }
+                return updated
+            }
+            self.saveNotifications()
+            self.updateUnreadCount()
         }
-        
-        let calendar = EKCalendar(for: .event, eventStore: eventStore)
-        calendar.title = "Trip Notifications"
-        calendar.cgColor = UIColor.systemBlue.cgColor
-        
-        if let localSource = eventStore.sources.first(where: { $0.sourceType == .local }) {
-            calendar.source = localSource
-        } else if let defaultSource = eventStore.defaultCalendarForNewEvents?.source {
-            calendar.source = defaultSource
-        } else if let firstSource = eventStore.sources.first {
-            calendar.source = firstSource
-        } else {
-            print("No calendar source available")
-            return
+    }
+    
+ // Marks all notifications as read.
+    func markAllAsRead() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.notifications = self.notifications.map { notification in
+                var updated = notification
+                updated.isRead = true
+                return updated
+            }
+            self.saveNotifications()
+            self.updateUnreadCount()
         }
-        
+    }
+    
+    // Saves notifications to UserDefaults.
+    private func saveNotifications() {
         do {
-            try eventStore.saveCalendar(calendar, commit: true)
-            self.notificationCalendar = calendar
-            print("Created notification calendar successfully")
+            let encoded = try JSONEncoder().encode(notifications)
+            UserDefaults.standard.set(encoded, forKey: "eventkit_trip_notifications")
+            print("Saved notifications successfully")
         } catch {
-            print("Failed to create notification calendar: \(error.localizedDescription)")
+            print("Failed to save notifications: \(error)")
         }
     }
     
-    private func getNotificationCalendar() -> EKCalendar? {
-        eventStore.calendars(for: .event).first { $0.title == "Trip Notifications" }
+    // Updates the unread notification count.
+    private func updateUnreadCount() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.unreadCount = self.notifications.filter { !$0.isRead }.count
+            print("Updated unreadCount: \(self.unreadCount)")
+        }
     }
     
+    // Requests push notification permission and calls the completion handler with the result.
+    func requestPushNotificationPermission(completion: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { [weak self] granted, error in
+            guard let self = self else {
+                completion(false)
+                return
+            }
+            DispatchQueue.main.async {
+                self.pushNotificationEnabled = granted
+                if let error = error {
+                    print("Push notification permission error: \(error.localizedDescription)")
+                }
+                completion(granted)
+            }
+        }
+        updatePushNotificationStatus()
+    }
+    
+    // Updates the push notification permission status.
+    func updatePushNotificationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                self.pushNotificationEnabled = settings.authorizationStatus == .authorized
+            }
+        }
+    }
+    
+    
+    // Requests calendar access permission and calls the completion handler with the result.
+    func requestCalendarPermission(completion: @escaping (Bool) -> Void) {
+        calendarQueue.async { [weak self] in
+            guard let self = self else {
+                completion(false)
+                return
+            }
+            if #available(iOS 17.0, *) {
+                self.eventStore.requestFullAccessToEvents { granted, error in
+                    DispatchQueue.main.async {
+                        self.calendarPermissionGranted = granted
+                        if let error = error {
+                            print("Calendar permission error: \(error.localizedDescription)")
+                        }
+                        completion(granted)
+                    }
+                }
+            } else {
+                self.eventStore.requestAccess(to: .event) { granted, error in
+                    DispatchQueue.main.async {
+                        self.calendarPermissionGranted = granted
+                        if let error = error {
+                            print("Calendar permission error: \(error.localizedDescription)")
+                        }
+                        completion(granted)
+                    }
+                }
+            }
+        }
+    }
+    
+    // Checks if calendar permission is granted.
+    func hasCalendarPermission() -> Bool {
+        if #available(iOS 17.0, *) {
+            let status = EKEventStore.authorizationStatus(for: .event)
+            return status == .fullAccess || status == .writeOnly
+        } else {
+            return EKEventStore.authorizationStatus(for: .event) == .authorized
+        }
+    }
+    
+    // Generates in-app notifications for upcoming trips.
     func generateUpcomingTripNotifications(for trips: [Trip]) {
         guard hasCalendarPermission() else {
             print("No calendar permission available")
@@ -105,15 +176,21 @@ class NotificationManager: ObservableObject {
         let now = Date()
         let calendar = Calendar.current
         
-        // clear notification duplication
+        // Store existing notification read states
+        let existingReadStates = Dictionary(uniqueKeysWithValues: notifications.map { ($0.id, $0.isRead) })
+        
         DispatchQueue.main.async { [weak self] in
-            self?.notifications.removeAll { $0.type == .tripReminder }
-            self?.saveNotifications()
-            self?.updateUnreadCount()
+            guard let self = self else { return }
+            self.notifications.removeAll { $0.type == .tripReminder }
+            self.saveNotifications()
+            self.updateUnreadCount()
         }
         
         for trip in trips {
-            guard trip.startDate > now else { continue }
+            guard !trip.id.isEmpty, trip.startDate > now else {
+                print("Skipping invalid trip ID or past trip: \(trip.id)")
+                continue
+            }
             
             let daysUntilTrip = calendar.dateComponents([.day], from: now, to: trip.startDate).day ?? 0
             
@@ -137,306 +214,260 @@ class NotificationManager: ObservableObject {
                 continue
             }
             
+            let notificationId = UUID()
             let notification = TripNotification(
-                id: UUID(),
+                id: notificationId,
                 tripId: trip.id,
                 title: notificationTitle,
                 message: notificationMessage,
                 timestamp: Date(),
                 type: .tripReminder,
-                isRead: false
+                isRead: existingReadStates[notificationId] ?? false
             )
             
             DispatchQueue.main.async { [weak self] in
-                self?.addNotification(notification)
+                guard let self = self else { return }
+                self.addNotification(notification)
             }
         }
     }
     
-    func addTripCreatedNotification(for trip: Trip) {
-        let notification = TripNotification(
-            id: UUID(),
-            tripId: trip.id,
-            title: "Trip Added: \(trip.destination)",
-            message: "Your trip '\(trip.tripName)' has been successfully added to your itinerary.",
-            timestamp: Date(),
-            type: .event,
-            isRead: false
-        )
-        
-        DispatchQueue.main.async { [weak self] in
-            self?.addNotification(notification)
-        }
-    }
-    
+    // Schedules calendar events and push notifications for all trips.
     func scheduleAllTripNotifications(for trips: [Trip]) {
         guard hasCalendarPermission() else {
             print("No calendar permission available")
             return
         }
         
-        cancelAllTripNotifications()
-        
-        for trip in trips {
-            scheduleTripNotifications(for: trip)
-        }
-    }
-    
-    func scheduleTripNotifications(for trip: Trip) {
-        guard hasCalendarPermission(), let calendar = getNotificationCalendar() else {
-            print("No calendar permission or calendar not available")
-            return
-        }
-        
-        safeScheduleTripStartReminderEvent(for: trip, in: calendar)
-        safeSchedulePreTripReminderEvent(for: trip, in: calendar)
-        safeScheduleTripCompletionEvent(for: trip, in: calendar)
-    }
-    
-    private func safeScheduleTripStartReminderEvent(for trip: Trip, in calendar: EKCalendar) {
-        guard let reminderDate = Calendar.current.date(byAdding: .day, value: -1, to: trip.startDate) else {
-            print("Failed to calculate reminder date for trip start")
-            return
-        }
-        
-        var components = Calendar.current.dateComponents([.year, .month, .day], from: reminderDate)
-        components.hour = 9
-        components.minute = 0
-        
-        guard let eventDate = Calendar.current.date(from: components) else {
-            print("Failed to create event date for trip start")
-            return
-        }
-        
-        do {
-            let event = EKEvent(eventStore: eventStore)
-            event.title = "Trip Reminder: \(trip.destination)"
-            event.notes = "Your trip '\(trip.tripName)' to \(trip.destination) starts tomorrow! Don't forget to check your itinerary."
-            event.startDate = eventDate
-            event.endDate = eventDate.addingTimeInterval(3600)
-            event.calendar = calendar
-            event.isAllDay = false
-            
-            let alarm1 = EKAlarm(relativeOffset: 0)
-            let alarm2 = EKAlarm(relativeOffset: -1800)
-            event.addAlarm(alarm1)
-            event.addAlarm(alarm2)
-            
-            let safeTripId = trip.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trip.id
-            event.url = URL(string: "gotour://trip-start-\(safeTripId)")
-            
-            try eventStore.save(event, span: .thisEvent, commit: true)
-            print("Created trip start reminder event for \(trip.destination)")
-            
-            let notification = TripNotification(
-                id: UUID(),
-                tripId: trip.id,
-                title: "Your trip to \(trip.destination) starts tomorrow!",
-                message: "Don't forget to check your itinerary.",
-                timestamp: eventDate,
-                type: .tripReminder,
-                isRead: false
-            )
-            DispatchQueue.main.async { [weak self] in
-                self?.addNotification(notification)
+        calendarQueue.async { [weak self] in
+            guard let self = self else { return }
+            for trip in trips {
+                self.scheduleTripNotifications(for: trip)
+                if self.pushNotificationEnabled {
+                    self.scheduleLocalPushNotifications(for: trip)
+                }
             }
-        } catch {
-            print("Failed to create trip start reminder event: \(error.localizedDescription)")
         }
     }
     
-    private func safeSchedulePreTripReminderEvent(for trip: Trip, in calendar: EKCalendar) {
-        guard let reminderDate = Calendar.current.date(byAdding: .hour, value: -2, to: trip.startDate),
-              reminderDate > Date() else {
-            print("Invalid pre-trip reminder date for \(trip.destination)")
-            return
-        }
-        
-        do {
-            let event = EKEvent(eventStore: eventStore)
-            event.title = "Trip Starting Soon: \(trip.destination)"
-            event.notes = "Your trip '\(trip.tripName)' to \(trip.destination) starts in 2 hours. Safe travels!"
-            event.startDate = reminderDate
-            event.endDate = reminderDate.addingTimeInterval(1800)
-            event.calendar = calendar
-            event.isAllDay = false
-            
-            let alarm = EKAlarm(relativeOffset: 0)
-            event.addAlarm(alarm)
-            
-            let safeTripId = trip.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trip.id
-            event.url = URL(string: "gotour://trip-reminder-\(safeTripId)")
-            
-            try eventStore.save(event, span: .thisEvent, commit: true)
-            print("Created pre-trip reminder event for \(trip.destination)")
-        } catch {
-            print("Failed to create pre-trip reminder event: \(error.localizedDescription)")
-        }
-    }
-    
-    private func safeScheduleTripCompletionEvent(for trip: Trip, in calendar: EKCalendar) {
-        guard let completionDate = Calendar.current.date(byAdding: .hour, value: 2, to: trip.endDate) else {
-            print("Failed to calculate completion date for trip")
-            return
-        }
-        
-        do {
-            let event = EKEvent(eventStore: eventStore)
-            event.title = "Trip Completed: \(trip.destination)"
-            event.notes = "Hope you had an amazing time in \(trip.destination)! Share your memories and plan your next adventure."
-            event.startDate = completionDate
-            event.endDate = completionDate.addingTimeInterval(1800)
-            event.calendar = calendar
-            event.isAllDay = false
-            
-            let alarm = EKAlarm(relativeOffset: 0)
-            event.addAlarm(alarm)
-            
-            let safeTripId = trip.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trip.id
-            event.url = URL(string: "gotour://trip-completion-\(safeTripId)")
-            
-            try eventStore.save(event, span: .thisEvent, commit: true)
-            print("Created trip completion event for \(trip.destination)")
-        } catch {
-            print("Failed to create trip completion event: \(error.localizedDescription)")
-        }
-    }
-    
+    // Cancels all notifications (calendar events and push notifications) for a specific trip.
     func cancelTripNotifications(for tripId: String) {
-        guard hasCalendarPermission(), let calendar = getNotificationCalendar() else {
-            print("No calendar permission or calendar not available")
+        guard !tripId.isEmpty else {
+            print("Invalid trip ID for cancellation")
             return
         }
         
-        let startDate = Date().addingTimeInterval(-86400 * 30) // 30 days ago
-        let endDate = Date().addingTimeInterval(86400 * 365)   // 1 year ahead
-        
-        let predicate = eventStore.predicateForEvents(
-            withStart: startDate,
-            end: endDate,
-            calendars: [calendar]
-        )
-        
-        let events = eventStore.events(matching: predicate)
-        let safeTripId = tripId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tripId
-        let tripEvents = events.filter { event in
-            event.url?.absoluteString.contains(safeTripId) ?? false
-        }
-        
-        for event in tripEvents {
-            do {
-                try eventStore.remove(event, span: .thisEvent, commit: true)
-                print("Removed notification event for trip \(tripId)")
-            } catch {
-                print("Failed to remove notification event: \(error.localizedDescription)")
+        calendarQueue.async { [weak self] in
+            guard let self = self else { return }
+            // Remove calendar events
+            let predicate = self.eventStore.predicateForEvents(withStart: Date.distantPast, end: Date.distantFuture, calendars: nil)
+            let events = self.eventStore.events(matching: predicate)
+            for event in events where event.notes?.contains(tripId) ?? false {
+                do {
+                    try self.eventStore.remove(event, span: .thisEvent)
+                    print("Removed calendar event for trip: \(tripId)")
+                } catch {
+                    print("Failed to remove calendar event for trip \(tripId): \(error)")
+                }
             }
-        }
-        
-        DispatchQueue.main.async { [weak self] in
-            self?.notifications.removeAll { $0.tripId == tripId }
-            self?.saveNotifications()
-            self?.updateUnreadCount()
+            
+            // Remove in-app notifications
+            DispatchQueue.main.async {
+                self.notifications.removeAll { $0.tripId == tripId }
+                self.saveNotifications()
+                self.updateUnreadCount()
+            }
+            
+            // Remove local push notifications
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [
+                "trip-reminder-\(tripId)",
+                "trip-starting-\(tripId)",
+                "trip-completed-\(tripId)"
+            ])
+            print("Cancelled push notifications for trip: \(tripId)")
         }
     }
     
-    private func cancelAllTripNotifications() {
-        guard hasCalendarPermission(), let calendar = getNotificationCalendar() else {
-            print("No calendar permission or calendar not available")
+    /// Adds a trip to the calendar and schedules push notifications if enabled.
+    func addTripToCalendarWithPushNotifications(trip: Trip, completion: @escaping (Bool) -> Void) {
+        guard hasCalendarPermission() else {
+            print("No calendar permission available")
+            completion(false)
             return
         }
         
-        let startDate = Date().addingTimeInterval(-86400 * 30) // 30 days ago
-        let endDate = Date().addingTimeInterval(86400 * 365)   // 1 year ahead
+        guard !trip.id.isEmpty else {
+            print("Invalid trip ID")
+            completion(false)
+            return
+        }
         
-        let predicate = eventStore.predicateForEvents(
-            withStart: startDate,
-            end: endDate,
-            calendars: [calendar]
+        calendarQueue.async { [weak self] in
+            guard let self = self else {
+                completion(false)
+                return
+            }
+            self.scheduleTripNotifications(for: trip)
+            DispatchQueue.main.async {
+                self.addTripCreatedNotification(for: trip)
+                if self.pushNotificationEnabled {
+                    self.scheduleLocalPushNotifications(for: trip)
+                }
+                completion(true)
+            }
+        }
+    }
+    
+// Updates an existing calendar event for a trip.
+    func updateTripEvent(trip: Trip, completion: @escaping (Bool) -> Void) {
+        guard hasCalendarPermission() else {
+            print("No calendar permission available")
+            completion(false)
+            return
+        }
+        guard !trip.id.isEmpty else {
+            print("Invalid trip ID")
+            completion(false)
+            return
+        }
+        calendarQueue.async { [weak self] in
+            guard let self = self else {
+                completion(false)
+                return
+            }
+            let predicate = self.eventStore.predicateForEvents(withStart: Date.distantPast, end: Date.distantFuture, calendars: nil)
+            let events = self.eventStore.events(matching: predicate)
+            if let event = events.first(where: { $0.notes?.contains(trip.id) ?? false }) {
+                event.title = trip.tripName
+                event.startDate = trip.startDate
+                event.endDate = trip.endDate
+                event.notes = "\(trip.planNote) | TripID: \(trip.id)"
+                do {
+                    try self.eventStore.save(event, span: .thisEvent)
+                    print("Updated event for trip: \(trip.id)")
+                    DispatchQueue.main.async {
+                        completion(true)
+                    }
+                } catch {
+                    print("Failed to update event: \(error)")
+                    DispatchQueue.main.async {
+                        completion(false)
+                    }
+                }
+            } else {
+                print("No event found for trip: \(trip.id)")
+                DispatchQueue.main.async {
+                    completion(false)
+                }
+            }
+        }
+    }
+    
+    // Schedules a calendar event for a single trip.
+    func scheduleTripNotifications(for trip: Trip) {
+        let event = EKEvent(eventStore: eventStore)
+        event.title = trip.tripName
+        event.startDate = trip.startDate
+        event.endDate = trip.endDate
+        event.notes = "\(trip.planNote) | TripID: \(trip.id)"
+        event.calendar = eventStore.defaultCalendarForNewEvents
+        
+        do {
+            try eventStore.save(event, span: .thisEvent)
+            print("Successfully saved event for trip: \(trip.id)")
+        } catch {
+            print("Failed to save event: \(error)")
+        }
+    }
+    
+    // Schedules local push notifications for a single trip.
+    private func scheduleLocalPushNotifications(for trip: Trip) {
+        guard pushNotificationEnabled else {
+            print("Push notifications not enabled")
+            return
+        }
+        
+        guard trip.startDate > Date() else {
+            print("Cannot schedule notifications for past trips")
+            return
+        }
+        
+        let center = UNUserNotificationCenter.current()
+        
+        center.removePendingNotificationRequests(withIdentifiers: [
+            "trip-reminder-\(trip.id)",
+            "trip-starting-\(trip.id)",
+            "trip-completed-\(trip.id)"
+        ])
+        
+        if let reminderDate = Calendar.current.date(byAdding: .day, value: -1, to: trip.startDate),
+           reminderDate > Date() {
+            
+            let content = UNMutableNotificationContent()
+            content.title = "Trip Reminder"
+            content.body = "Your trip to \(trip.destination) starts tomorrow!"
+            content.sound = .default
+            
+            let trigger = UNCalendarNotificationTrigger(
+                dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminderDate),
+                repeats: false
+            )
+            
+            let request = UNNotificationRequest(
+                identifier: "trip-reminder-\(trip.id)",
+                content: content,
+                trigger: trigger
+            )
+            
+            center.add(request) { error in
+                if let error = error {
+                    print("Failed to schedule reminder notification for trip \(trip.id): \(error)")
+                } else {
+                    print("Scheduled reminder notification for trip \(trip.id)")
+                }
+            }
+        }
+        
+        if let startingSoonDate = Calendar.current.date(byAdding: .hour, value: -2, to: trip.startDate),
+           startingSoonDate > Date() {
+            
+            let content = UNMutableNotificationContent()
+            content.title = "Trip Starting Soon"
+            content.body = "Your trip to \(trip.destination) starts in 2 hours!"
+            content.sound = .default
+            
+            let trigger = UNCalendarNotificationTrigger(
+                dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: startingSoonDate),
+                repeats: false
+            )
+            
+            let request = UNNotificationRequest(
+                identifier: "trip-starting-\(trip.id)",
+                content: content,
+                trigger: trigger
+            )
+            
+            center.add(request) { error in
+                if let error = error {
+                    print("Failed to schedule starting soon notification for trip \(trip.id): \(error)")
+                } else {
+                    print("Scheduled starting soon notification for trip \(trip.id)")
+                }
+            }
+        }
+    }
+    
+    // Adds an in-app notification for a newly created trip.
+    private func addTripCreatedNotification(for trip: Trip) {
+        let notification = TripNotification(
+            id: UUID(),
+            tripId: trip.id,
+            title: "Trip Created",
+            message: "Your trip '\(trip.tripName)' to \(trip.destination) has been created!",
+            timestamp: Date(),
+            type: .event,
+            isRead: false
         )
-        
-        let events = eventStore.events(matching: predicate)
-        
-        for event in events {
-            do {
-                try eventStore.remove(event, span: .thisEvent, commit: true)
-            } catch {
-                print("Failed to remove event: \(error.localizedDescription)")
-            }
-        }
-        
-        DispatchQueue.main.async { [weak self] in
-            self?.notifications.removeAll()
-            self?.saveNotifications()
-            self?.updateUnreadCount()
-        }
-    }
-    
-    func addNotification(_ notification: TripNotification) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.notifications.insert(notification, at: 0)
-            self.saveNotifications()
-            self.updateUnreadCount()
-        }
-    }
-    
-    func markAsRead(_ notificationId: UUID) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let index = self.notifications.firstIndex(where: { $0.id == notificationId }) else { return }
-            self.notifications[index].isRead = true
-            self.saveNotifications()
-            self.updateUnreadCount()
-        }
-    }
-    
-    func markAllAsRead() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.notifications = self.notifications.map { notification in
-                var updated = notification
-                updated.isRead = true
-                return updated
-            }
-            self.saveNotifications()
-            self.updateUnreadCount()
-        }
-    }
-    
-    private func updateUnreadCount() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.unreadCount = self.notifications.filter { !$0.isRead }.count
-        }
-    }
-    
-    private func saveNotifications() {
-        do {
-            let encoded = try JSONEncoder().encode(notifications)
-            UserDefaults.standard.set(encoded, forKey: "eventkit_trip_notifications")
-        } catch {
-            print("Failed to save notifications: \(error.localizedDescription)")
-        }
-    }
-    
-    private func loadNotifications() {
-        guard let data = UserDefaults.standard.data(forKey: "eventkit_trip_notifications") else { return }
-        do {
-            let decoded = try JSONDecoder().decode([TripNotification].self, from: data)
-            DispatchQueue.main.async { [weak self] in
-                self?.notifications = decoded
-                self?.updateUnreadCount()
-            }
-        } catch {
-            print("Failed to load notifications: \(error.localizedDescription)")
-        }
-    }
-    
-    func hasCalendarPermission() -> Bool {
-        if #available(iOS 17.0, *) {
-            let status = EKEventStore.authorizationStatus(for: .event)
-            return status == .fullAccess || status == .writeOnly
-        } else {
-            return EKEventStore.authorizationStatus(for: .event) == .authorized
-        }
+        addNotification(notification)
     }
 }

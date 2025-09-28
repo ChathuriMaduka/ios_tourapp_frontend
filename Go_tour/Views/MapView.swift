@@ -20,67 +20,89 @@ struct MapView: View {
             span: MKCoordinateSpan(latitudeDelta: 0.1, longitudeDelta: 0.1)
         )
     )
-    
+    @State private var isPresented = false
+
     init(selectedTab: Binding<Int>, navigationPath: Binding<NavigationPath>, tripViewModel: TripViewModel) {
         self._selectedTab = selectedTab
         self._navigationPath = navigationPath
         self.tripViewModel = tripViewModel
     }
-    
+
     var body: some View {
         ZStack {
-            Color.appBackgroundGray
+            Color(.systemGroupedBackground)
                 .ignoresSafeArea()
-            
+
             VStack(spacing: 0) {
-                // Search Bar
                 searchBarSection
                     .padding(.horizontal, 20)
                     .padding(.top, getSafeAreaTop() + 16)
                     .padding(.bottom, 16)
-                    .background(Color.appWhite)
-                
-               
+                    .background(Color(.systemBackground))
+
                 Map(position: $cameraPosition) {
                     ForEach(annotations, id: \.id) { place in
-                        Annotation(place.name, coordinate: CLLocationCoordinate2D(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)) {
+                        Annotation(
+                            place.name,
+                            coordinate: CLLocationCoordinate2D(
+                                latitude: place.coordinate.latitude,
+                                longitude: place.coordinate.longitude
+                            )
+                        ) {
                             Button(action: {
                                 navigationPath.append(place)
+                                isPresented = true
                             }) {
-                                VStack {
-                                    Image(systemName: "mappin.circle.fill")
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 30, height: 30)
-                                        .foregroundColor(.appSignup)
+                                VStack(spacing: 4) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color.appSignup)
+                                            .frame(width: 36, height: 36)
+                                            .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+
+                                        Image(systemName: "mappin.and.ellipse")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundColor(.white)
+                                    }
+
                                     Text(place.name)
                                         .font(.caption)
-                                        .foregroundColor(.appBlack)
+                                        .fontWeight(.medium)
+                                        .foregroundColor(.primary)
                                         .lineLimit(1)
-                                        .frame(maxWidth: 100)
+                                        .frame(maxWidth: 120)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .fill(Color(.systemBackground))
+                                                .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
+                                        )
                                 }
                             }
+                            .buttonStyle(PlainButtonStyle())
                         }
                     }
                 }
+                .mapStyle(.standard(elevation: .realistic))
                 .ignoresSafeArea()
             }
         }
         .navigationBarHidden(true)
         .navigationDestination(for: PlaceModel.self) { place in
-            AttractionDetailView(place: place, tripViewModel: tripViewModel)
+            AttractionDetailView(place: place, tripViewModel: tripViewModel, isPresented: $isPresented)
                 .environmentObject(authViewModel)
         }
         .onAppear {
-            
             updateMapRegion()
-           
             searchResults = placesManager.places
         }
         .onChange(of: searchText) { _, newValue in
             performSearch(query: newValue)
         }
     }
+
+    
     
     private var annotations: [PlaceModel] {
         isSearching && !searchText.isEmpty ? searchResults : placesManager.places
@@ -90,31 +112,29 @@ struct MapView: View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
                 .foregroundColor(.appSignup)
-                .font(.system(size: 18))
+                .font(.system(size: 16, weight: .medium))
             
             TextField("Search destinations...", text: $searchText)
                 .font(.system(size: 16))
-                .foregroundColor(.appBlack)
+                .foregroundColor(.primary)
+                .textFieldStyle(.plain)
             
             if !searchText.isEmpty {
                 Button(action: {
                     searchText = ""
                     isSearching = false
                     searchResults = placesManager.places
+                    updateMapRegion()
                 }) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.appDarkGray)
+                        .foregroundColor(.secondary)
                         .font(.system(size: 16))
                 }
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(Color.appWhite)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.appSignup, lineWidth: 2)
-        )
+        .padding(.vertical, 12)
+        .background(Color(.systemGray6))
         .cornerRadius(12)
     }
     
@@ -131,31 +151,41 @@ struct MapView: View {
                 place.category.rawValue.localizedCaseInsensitiveContains(query)
             }
         }
-        updateMapRegion()
+    
+        withAnimation(.easeInOut(duration: 0.5)) {
+            updateMapRegion()
+        }
     }
     
     private func updateMapRegion() {
         let places = isSearching && !searchText.isEmpty ? searchResults : placesManager.places
         guard !places.isEmpty else { return }
         
-        let coordinates = places.map { CLLocationCoordinate2D(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) }
+        let coordinates = places.map {
+            CLLocationCoordinate2D(
+                latitude: $0.coordinate.latitude,
+                longitude: $0.coordinate.longitude
+            )
+        }
+        
         let latitudes = coordinates.map { $0.latitude }
         let longitudes = coordinates.map { $0.longitude }
         
-        guard let minLat = latitudes.min(), let maxLat = latitudes.max(),
-              let minLon = longitudes.min(), let maxLon = longitudes.max() else { return }
+        guard let minLat = latitudes.min(),
+              let maxLat = latitudes.max(),
+              let minLon = longitudes.min(),
+              let maxLon = longitudes.max() else { return }
         
         let centerLat = (minLat + maxLat) / 2
         let centerLon = (minLon + maxLon) / 2
-        let latDelta = (maxLat - minLat) * 1.5
-        let lonDelta = (maxLon - minLon) * 1.5
+        let latDelta = max((maxLat - minLat) * 1.3, 0.01) //
+        let lonDelta = max((maxLon - minLon) * 1.3, 0.01)
         
         let newRegion = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: centerLat, longitude: centerLon),
-            span: MKCoordinateSpan(latitudeDelta: max(latDelta, 0.1), longitudeDelta: max(lonDelta, 0.1))
+            span: MKCoordinateSpan(latitudeDelta: latDelta, longitudeDelta: lonDelta)
         )
         
-        // Update both region and camera position
         region = newRegion
         cameraPosition = .region(newRegion)
     }
@@ -172,9 +202,9 @@ struct MapView: View {
 
 #Preview {
     MapView(
-        selectedTab: .constant(0),
+        selectedTab: .constant(2),
         navigationPath: .constant(NavigationPath()),
         tripViewModel: TripViewModel(token: "")
     )
-        .environmentObject(AuthViewModel())
+    .environmentObject(AuthViewModel())
 }

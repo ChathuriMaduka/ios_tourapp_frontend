@@ -1,15 +1,14 @@
-// colors.swift
 import SwiftUI
 
 extension Color {
-    static let appSignup = Color(hex: "4AC9CB") // Renamed from appPrimaryBlue
+    static let appSignup = Color(hex: "31326F")
     static let appBackgroundGray = Color(hex: "F9FAFB")
     static let appWhite = Color.white
     static let appBlack = Color.black
     
     static let appLightBlue = Color(hex: "83BBF3")
     static let appRed = Color(hex: "E94040")
-    static let appLightRed = Color(hex: "E94040") // Note: Same as red, you may want to adjust
+    static let appLightRed = Color(hex: "E94040")
     static let appDarkYellow = Color(hex: "EAD726")
     static let appLightYellow = Color(hex: "F2DC11")
     
@@ -20,8 +19,8 @@ extension Color {
     static let appSuccess = Color(hex: "34C759")
     static let appError = Color(hex: "FF3B30")
     static let appWarning = Color(hex: "FF9500")
-    
-    static let appSkipButton = Color(hex: "4AC9CB") // Keep appSkipButton as is, but consider merging with appSignup if same color
+    static let appSkipButton = Color(hex: "4AC9CB")
+    static let appSignInBlue = Color(hex: "637AB9")
     
     init(hex: String) {
         let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)

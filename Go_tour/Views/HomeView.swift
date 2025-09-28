@@ -2,7 +2,6 @@ import SwiftUI
 import CoreSpotlight
 import MapKit
 
-
 enum NavigationDestination: Hashable {
     case map
     case place(PlaceModel)
@@ -11,20 +10,35 @@ enum NavigationDestination: Hashable {
 }
 
 struct HomeView: View {
+    
     @EnvironmentObject var viewModel: AuthViewModel
     @StateObject private var placesManager = PlacesDataManager()
     @StateObject private var tripViewModel: TripViewModel
     @StateObject private var eventKitManager = NotificationManager.shared
+    @StateObject private var favoritesManager = FavoritesManager.shared
     @State private var searchText = ""
     @State private var showingNotifications = false
     @State private var isSearching = false
     @State private var searchResults: [PlaceModel] = []
     @State private var showingSuggestedPlaces = false
+    @State private var selectedPlaceForDetail: PlaceModel?
+    @State private var isShowingPlaceDetail = false
+    @State private var showingProfileCompletion = false
+    @State private var isFirstTimeUser = false
+    @State private var showingProfileError = false
+    @State private var hasInitialized = false
     @Binding var selectedTab: Int
     @Binding var navigationPath: NavigationPath
     
-    @State private var selectedPlaceForDetail: PlaceModel?
-    @State private var isShowingPlaceDetail = false
+    private enum Constants {
+        static let headerPadding: CGFloat = 20
+        static let contentSpacing: CGFloat = 24
+        static let cornerRadius: CGFloat = 16
+        static let smallCornerRadius: CGFloat = 12
+        static let cardShadowRadius: CGFloat = 6
+        static let searchBarHeight: CGFloat = 44
+        static let animationDuration: TimeInterval = 0.3
+    }
     
     init(selectedTab: Binding<Int>, navigationPath: Binding<NavigationPath>) {
         self._selectedTab = selectedTab
@@ -34,23 +48,121 @@ struct HomeView: View {
     }
     
     var body: some View {
-        ZStack {
-           
-            if !isShowingPlaceDetail && !showingSuggestedPlaces {
-                ZStack {
-                    Color.appBackgroundGray
-                        .ignoresSafeArea()
-                    
-                    VStack(spacing: 0) {
-                        headerSection
-                        mainContentSection
-                    }
+        NavigationView {
+            ZStack {
+                backgroundView
+                mainContent
+                overlayViews
+            }
+            .onAppear(perform: setupOnAppear)
+            .onReceive(viewModel.$isAuthenticated) { isAuthenticated in
+                if isAuthenticated && !hasInitialized {
+                    initializeUserData()
                 }
             }
-            
-          
+            .onReceive(viewModel.$name) { _ in
+            }
+            .onChange(of: placesManager.places) { _, _ in
+                SpotlightSearchHelper.shared.indexPlacesForSearch(placesManager.places)
+            }
+            .onChange(of: tripViewModel.trips) { _, _ in
+                eventKitManager.scheduleAllTripNotifications(for: tripViewModel.trips)
+            }
+            .onContinueUserActivity("com.yourapp.place-search") { userActivity in
+                handleSpotlightSearch(userActivity)
+            }
+            .sheet(isPresented: $showingNotifications) {
+                NotificationView()
+            }
+            .sheet(isPresented: $showingProfileCompletion) {
+                ProfileCompletionView()
+                    .environmentObject(viewModel)
+            }
+            .alert("Profile Loading Error", isPresented: $showingProfileError) {
+                Button("Retry") {
+                    viewModel.retryProfileFetch()
+                }
+                Button("Skip") {
+                    showingProfileError = false
+                }
+            } message: {
+                Text(viewModel.errorMessage ?? "Unable to load your profile. You can retry or continue without it.")
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+}
+
+class FavoritesManager: ObservableObject {
+    static let shared = FavoritesManager()
+    
+    @Published private var favoriteIds: Set<UUID> = []
+    
+    private let userDefaults = UserDefaults.standard
+    private let favoritesKey = "user_favorite_places"
+    
+    private init() {
+        loadFavorites()
+    }
+    
+    func isFavorite(_ place: PlaceModel) -> Bool {
+        favoriteIds.contains(place.id)
+    }
+    
+    func toggleFavorite(_ place: PlaceModel) {
+        if favoriteIds.contains(place.id) {
+            favoriteIds.remove(place.id)
+        } else {
+            favoriteIds.insert(place.id)
+        }
+        saveFavorites()
+    }
+    
+    func addFavorite(_ place: PlaceModel) {
+        favoriteIds.insert(place.id)
+        saveFavorites()
+    }
+    
+    func removeFavorite(_ place: PlaceModel) {
+        favoriteIds.remove(place.id)
+        saveFavorites()
+    }
+    
+    var favoritePlaces: [UUID] {
+        Array(favoriteIds)
+    }
+    
+    private func saveFavorites() {
+        let favoriteStrings = favoriteIds.map { $0.uuidString }
+        userDefaults.set(favoriteStrings, forKey: favoritesKey)
+    }
+    
+    private func loadFavorites() {
+        if let favoriteStrings = userDefaults.array(forKey: favoritesKey) as? [String] {
+            favoriteIds = Set(favoriteStrings.compactMap { UUID(uuidString: $0) })
+        }
+    }
+}
+private extension HomeView {
+    
+    var backgroundView: some View {
+        Color.appBackgroundGray
+            .ignoresSafeArea()
+    }
+    
+    var mainContent: some View {
+        VStack(spacing: 0) {
+            if !isShowingPlaceDetail && !showingSuggestedPlaces {
+                headerSection
+                contentScrollView
+            }
+        }
+    }
+    
+    var overlayViews: some View {
+        ZStack {
             if isShowingPlaceDetail, let place = selectedPlaceForDetail {
-                AttractionDetailViewOverlay(
+                PlaceDetailOverlay(
                     place: place,
                     tripViewModel: tripViewModel,
                     isPresented: $isShowingPlaceDetail
@@ -60,331 +172,339 @@ struct HomeView: View {
                 .zIndex(1)
             }
             
-            
             if showingSuggestedPlaces {
-                SuggestedPlacesFullScreen(
+                SuggestedPlacesOverlay(
                     isPresented: $showingSuggestedPlaces,
-                    selectedTab: $selectedTab,
-                    navigationPath: $navigationPath,
-                    onPlaceSelected: { place in
-                        showingSuggestedPlaces = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                            showPlaceDetail(place)
-                        }
-                    }
+                    selectedTab: $selectedTab
                 )
                 .environmentObject(viewModel)
+                .environmentObject(tripViewModel)
                 .transition(.move(edge: .trailing))
                 .zIndex(2)
             }
         }
-        .sheet(isPresented: $showingNotifications) {
-            NotificationView()
-        }
-        .onAppear {
-            setupOnAppear()
-        }
-        .onChange(of: placesManager.places) { _, _ in
-            SpotlightSearchHelper.shared.indexPlacesForSearch(placesManager.places)
-        }
-        .onChange(of: tripViewModel.trips) { _, _ in
-            eventKitManager.scheduleAllTripNotifications(for: tripViewModel.trips)
-        }
-        .onContinueUserActivity("com.yourapp.place-search") { userActivity in
-            handleSpotlightSearch(userActivity)
-        }
     }
     
-    private var headerSection: some View {
+    var headerSection: some View {
         VStack(spacing: 0) {
             HStack {
                 greetingSection
                 Spacer()
                 headerButtons
             }
-            .padding(.horizontal, 20)
-            .padding(.top, getSafeAreaTop() + 16)
+            .padding(.horizontal, Constants.headerPadding)
+            .padding(.top, safeAreaTop + 16)
             .padding(.bottom, 20)
-            .background(Color.appWhite)
+            .background(
+                Color.appWhite
+                    .shadow(color: .black.opacity(0.05), radius: 1, x: 0, y: 1)
+            )
         }
     }
     
-    private var greetingSection: some View {
+    var greetingSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            let hour = Calendar.current.component(.hour, from: Date())
-            let greeting: String = {
-                if hour < 12 {
-                    return "Good Morning!"
-                } else if hour < 17 {
-                    return "Good Afternoon!"
-                } else {
-                    return "Good Evening!"
-                }
-            }()
-            
-            let displayName = viewModel.name.isEmpty ? "Alex" : viewModel.name
-            
-            Text("\(greeting) \(displayName)")
-                .font(.system(size: 24, weight: .semibold))
+            Text(greetingText)
+                .font(.system(size: 28, weight: .bold, design: .default))
                 .foregroundColor(.appBlack)
-        }
-    }
-    
-    private var headerButtons: some View {
-        HStack(spacing: 16) {
-            profilePhoto
-            notificationButton
-        }
-    }
-    
-    private var profilePhoto: some View {
-        AsyncImage(url: URL(string: viewModel.profilePhoto ?? "")) { image in
-            image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } placeholder: {
-            Circle()
-                .fill(Color.appLightGray)
-                .overlay(
-                    Image(systemName: "person.fill")
-                        .foregroundColor(.appDarkGray)
-                        .font(.system(size: 16))
-                )
-        }
-        .frame(width: 40, height: 40)
-        .clipShape(Circle())
-    }
-    
-    private var notificationButton: some View {
-        Button(action: {
-            showingNotifications = true
-        }) {
-            ZStack {
-                Image(systemName: "bell.fill")
-                    .foregroundColor(.appBlack)
-                    .font(.system(size: 22))
+            
+            HStack(spacing: 8) {
+                Text(displayName)
+                    .font(.appSecondaryTitleRegular)
+                    .foregroundColor(.appTextGray)
+                    .animation(.easeInOut(duration: 0.3), value: viewModel.name)
+                if viewModel.isAuthenticated && !viewModel.hasCompleteProfile && !viewModel.isLoading {
+                    Button(action: {
+                        showingProfileCompletion = true
+                    }) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundColor(.orange)
+                            .font(.system(size: 16))
+                    }
+                    .accessibilityLabel("Complete profile")
+                }
                 
-                if eventKitManager.unreadCount > 0 {
-                    Circle()
-                        .fill(Color.appRed)
-                        .frame(width: 10, height: 10)
-                        .offset(x: 8, y: -8)
+                if viewModel.profileLoadingError {
+                    Button(action: {
+                        viewModel.retryProfileFetch()
+                    }) {
+                        Image(systemName: "arrow.clockwise.circle.fill")
+                            .foregroundColor(.red)
+                            .font(.system(size: 16))
+                    }
+                    .accessibilityLabel("Retry loading profile")
                 }
             }
         }
     }
     
-
-    private var mainContentSection: some View {
+    var headerButtons: some View {
+        HStack(spacing: 16) {
+            if viewModel.isLoading && viewModel.name.isEmpty {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: .appSignup))
+                    .scaleEffect(0.8)
+            }
+            
+            notificationButton
+        }
+    }
+    
+    var notificationButton: some View {
+        Button(action: { showingNotifications = true }) {
+            ZStack {
+                Image(systemName: "bell")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundColor(.appBlack)
+                
+                if eventKitManager.unreadCount > 0 {
+                    NotificationBadge(count: eventKitManager.unreadCount)
+                }
+            }
+        }
+        .accessibilityLabel("Notifications")
+    }
+    
+    var contentScrollView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                searchBarSection
-                    .padding(.horizontal, 20)
+            LazyVStack(alignment: .leading, spacing: Constants.contentSpacing) {
+                searchSection
+                
+                if isFirstTimeUser {
+                    welcomeSection
+                }
+    
+                if viewModel.isAuthenticated && !viewModel.hasCompleteProfile && !isFirstTimeUser && !viewModel.isLoading {
+                    profileCompletionPrompt
+                }
                 
                 if isSearching && !searchText.isEmpty {
                     searchResultsSection
                 } else {
-                    dynamicSuggestedSection
+                    suggestedSection
                     upcomingTripsSection
                 }
                 
                 Spacer(minLength: 100)
             }
+            .padding(.horizontal, Constants.headerPadding)
             .padding(.top, 16)
         }
         .background(Color.appBackgroundGray)
+        .refreshable {
+            await refreshContent()
+        }
     }
     
-    private func setupOnAppear() {
-        if viewModel.name.isEmpty {
-            viewModel.fetchUserProfile()
+    var searchSection: some View {
+        SearchBar(
+            text: $searchText,
+            isSearching: $isSearching,
+            onSearchChanged: performSearch
+        )
+    }
+    
+    var welcomeSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Welcome to Go Tour!")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(.appBlack)
+            
+            Text("Discover amazing places and plan unforgettable trips. Start by exploring our suggestions below or search for your dream destination.")
+                .font(.appInputValueRegular)
+                .foregroundColor(.appTextGray)
+                .lineLimit(nil)
+            
+            if !viewModel.hasCompleteProfile {
+                Button(action: {
+                    showingProfileCompletion = true
+                }) {
+                    HStack {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                        Text("Complete Your Profile")
+                        Spacer()
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.appInputValueSemibold)
+                    .foregroundColor(.appSignup)
+                    .padding()
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.appSignup.opacity(0.1))
+                    )
+                }
+            }
+        }
+        .padding(20)
+        .background(Color.appWhite)
+        .cornerRadius(16)
+        .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 2)
+    }
+    
+    var profileCompletionPrompt: some View {
+        Button(action: {
+            showingProfileCompletion = true
+        }) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Complete Your Profile")
+                        .font(.appInputValueSemibold)
+                        .foregroundColor(.appBlack)
+                    
+                    Text("Add your location for personalized suggestions")
+                        .font(.appCaption)
+                        .foregroundColor(.appTextGray)
+                }
+                
+                Spacer()
+                
+                Image(systemName: "arrow.right")
+                    .foregroundColor(.appSignup)
+            }
+            .padding(16)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.appSignup.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.appSignup.opacity(0.3), lineWidth: 1)
+                )
+        )
+    }
+    
+    var searchResultsSection: some View {
+        SearchResultsSection(
+            query: searchText,
+            results: searchResults,
+            onPlaceSelected: showPlaceDetail
+        )
+    }
+    
+    var suggestedSection: some View {
+        SuggestedPlacesSection(
+            places: Array(placesManager.suggestedPlaces.prefix(3)),
+            onSeeAllTapped: {
+                withAnimation(.easeInOut(duration: Constants.animationDuration)) {
+                    showingSuggestedPlaces = true
+                }
+            },
+            onPlaceSelected: showPlaceDetail
+        )
+    }
+    
+    var upcomingTripsSection: some View {
+        UpcomingTripsSection(trips: upcomingTrips)
+    }
+}
+
+private extension HomeView {
+    var safeAreaTop: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.windows.first?.safeAreaInsets.top ?? 8
+    }
+    
+    var greetingText: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 0..<12: return "Good Morning"
+        case 12..<17: return "Good Afternoon"
+        default: return "Good Evening"
+        }
+    }
+    
+    var displayName: String {
+        if !viewModel.name.isEmpty {
+            return viewModel.name
+        } else if viewModel.isAuthenticated {
+            return "Explorer"
+        } else {
+            return "Guest"
+        }
+    }
+    
+    var upcomingTrips: [Trip] {
+        let today = Calendar.current.startOfDay(for: Date())
+        return tripViewModel.trips
+            .filter { Calendar.current.startOfDay(for: $0.startDate) >= today }
+            .sorted { $0.startDate < $1.startDate }
+            .prefix(3)
+            .map { $0 }
+    }
+}
+
+private extension HomeView {
+    
+    func setupOnAppear() {
+        if viewModel.isAuthenticated {
+            initializeUserData()
+        } else {
+            viewModel.checkAuthenticationStatus()
         }
         
+        let hasSeenWelcome = UserDefaults.standard.bool(forKey: "hasSeenWelcome")
+        isFirstTimeUser = !hasSeenWelcome
         if let newToken = UserDefaults.standard.string(forKey: "authToken") {
             tripViewModel.updateToken(newToken: newToken)
         }
         
         tripViewModel.fetchTrips()
         SpotlightSearchHelper.shared.indexPlacesForSearch(placesManager.places)
+        
+        if viewModel.profileLoadingError && !showingProfileError {
+            showingProfileError = true
+        }
     }
     
-    private func handleSpotlightSearch(_ userActivity: NSUserActivity) {
-        guard let placeId = userActivity.userInfo?["placeId"] as? String,
-              let place = placesManager.places.first(where: { $0.id.uuidString == placeId }) else {
-            print("No matching place found for Spotlight search")
-            return
+    func initializeUserData() {
+        guard !hasInitialized else { return }
+        hasInitialized = true
+        
+        if viewModel.name.isEmpty && !viewModel.isLoading {
+            viewModel.fetchUserProfile()
         }
         
+        if !viewModel.name.isEmpty && isFirstTimeUser {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                UserDefaults.standard.set(true, forKey: "hasSeenWelcome")
+                isFirstTimeUser = false
+            }
+        }
+    }
+    
+    func refreshContent() async {
+        await MainActor.run {
+            if viewModel.isAuthenticated {
+                viewModel.fetchUserProfile()
+            }
+            tripViewModel.fetchTrips()
+        }
+    }
+    
+    func handleSpotlightSearch(_ userActivity: NSUserActivity) {
+        guard let placeId = userActivity.userInfo?["placeId"] as? String,
+              let place = placesManager.places.first(where: { $0.id.uuidString == placeId }) else {
+            return
+        }
         showPlaceDetail(place)
     }
     
-    private func showPlaceDetail(_ place: PlaceModel) {
-        print("Showing place detail for: \(place.name)")
+    func showPlaceDetail(_ place: PlaceModel) {
         selectedPlaceForDetail = place
-        withAnimation(.easeInOut(duration: 0.3)) {
+        withAnimation(.easeInOut(duration: Constants.animationDuration)) {
             isShowingPlaceDetail = true
         }
     }
     
-    private func getSafeAreaTop() -> CGFloat {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-                  let window = windowScene.windows.first else {
-            return 8
-        }
-        return window.safeAreaInsets.top
-    }
-    
-    private func getSafeAreaBottom() -> CGFloat {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-                  let window = windowScene.windows.first else {
-            return 0
-        }
-        return window.safeAreaInsets.bottom
-    }
-    
-    private var searchBarSection: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(.appSignup)
-                .font(.system(size: 18))
-            
-            TextField("Search destinations...", text: $searchText)
-                .font(.system(size: 16))
-                .foregroundColor(.appBlack)
-                .onChange(of: searchText) { _, newValue in
-                    performSearch(query: newValue)
-                }
-            
-            if !searchText.isEmpty {
-                Button(action: {
-                    searchText = ""
-                    isSearching = false
-                    searchResults = []
-                }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.appDarkGray)
-                        .font(.system(size: 16))
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(Color.appWhite)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.appSignup, lineWidth: 2)
-        )
-        .cornerRadius(12)
-    }
-    
-    private var searchResultsSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Search Results")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(.appBlack)
-                .padding(.horizontal, 20)
-            
-            if searchResults.isEmpty {
-                Text("No results found for '\(searchText)'")
-                    .font(.system(size: 14))
-                    .foregroundColor(.appDarkGray)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
-            } else {
-                ForEach(searchResults) { place in
-                    Button(action: {
-                        print("Search result tapped: \(place.name)")
-                        showPlaceDetail(place)
-                    }) {
-                        SearchResultCard(place: place)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .padding(.horizontal, 20)
-                }
-            }
+    func handlePlaceSelection(_ place: PlaceModel) {
+        showingSuggestedPlaces = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            showPlaceDetail(place)
         }
     }
     
-
-    private var dynamicSuggestedSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Suggested for you")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundColor(.appBlack)
-                
-                Spacer()
-                
-                Button(action: {
-                    print("See All button tapped - showing suggested places overlay")
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        showingSuggestedPlaces = true
-                    }
-                }) {
-                    Text("See All")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.appSignup)
-                }
-            }
-            .padding(.horizontal, 20)
-            
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(placesManager.suggestedPlaces.prefix(3)) { place in
-                        Button(action: {
-                            print("Suggested place card tapped: \(place.name)")
-                            showPlaceDetail(place)
-                        }) {
-                            SuggestedCardNew(place: place)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                }
-                .padding(.horizontal, 20)
-                .onAppear {
-                    print("Suggested places count: \(placesManager.suggestedPlaces.count)")
-                }
-            }
-        }
-    }
-    
-    private var upcomingTripsSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Upcoming")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundColor(.appBlack)
-                .padding(.horizontal, 20)
-            
-            let upcomingTrips = getUpcomingTrips()
-            
-            if upcomingTrips.isEmpty {
-                Text("No upcoming trips scheduled")
-                    .font(.system(size: 14))
-                    .foregroundColor(.appDarkGray)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
-            } else {
-                ForEach(Array(upcomingTrips)) { trip in
-                    UpcomingTripCard(trip: trip)
-                        .padding(.horizontal, 20)
-                }
-            }
-        }
-    }
-    
-    private func getUpcomingTrips() -> [Trip] {
-        let today = Calendar.current.startOfDay(for: Date())
-        return tripViewModel.trips.filter { trip in
-            let tripStartDay = Calendar.current.startOfDay(for: trip.startDate)
-            return tripStartDay >= today
-        }.sorted { $0.startDate < $1.startDate }
-        .prefix(3)
-        .map { $0 }
-    }
-    
-    private func performSearch(query: String) {
+    func performSearch(query: String) {
         if query.isEmpty {
             isSearching = false
             searchResults = []
@@ -400,442 +520,324 @@ struct HomeView: View {
     }
 }
 
-struct SuggestedPlacesFullScreen: View {
-    @Binding var isPresented: Bool
-    @Binding var selectedTab: Int
-    @Binding var navigationPath: NavigationPath
+struct NotificationBadge: View {
+    let count: Int
+    
+    var body: some View {
+        Text("\(min(count, 99))")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundColor(.appWhite)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(Color.appError)
+            .clipShape(Circle())
+            .offset(x: 8, y: -8)
+    }
+}
+
+struct SearchBar: View {
+    @Binding var text: String
+    @Binding var isSearching: Bool
+    let onSearchChanged: (String) -> Void
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(.appDarkGray)
+                .font(.system(size: 16, weight: .medium))
+            
+            TextField("Search destinations...", text: $text)
+                .font(.appInputValueRegular)
+                .foregroundColor(.appBlack)
+                .textFieldStyle(.plain)
+                .onChange(of: text) { _, newValue in
+                    onSearchChanged(newValue)
+                }
+            
+            if !text.isEmpty {
+                Button(action: {
+                    text = ""
+                    isSearching = false
+                }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.appDarkGray)
+                        .font(.system(size: 16))
+                }
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.appWhite)
+                .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
+        )
+    }
+}
+
+struct SearchResultsSection: View {
+    let query: String
+    let results: [PlaceModel]
     let onPlaceSelected: (PlaceModel) -> Void
-    @EnvironmentObject var viewModel: AuthViewModel
-    @StateObject private var placesManager = PlacesDataManager()
-    @State private var searchText = ""
-    @State private var filteredPlaces: [PlaceModel] = []
     
     var body: some View {
-        ZStack {
-            Color.appBackgroundGray.ignoresSafeArea()
+        VStack(alignment: .leading, spacing: 16) {
+            HomeSectionHeader(title: "Search Results")
             
-            VStack(spacing: 0) {
-                
-                HStack {
-                    Button(action: {
-                        print("Back to Home tapped")
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            isPresented = false
-                        }
-                    }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 18, weight: .semibold))
-                            Text("Home")
-                                .font(.system(size: 17, weight: .medium))
-                        }
-                        .foregroundColor(.appBlack)
-                    }
-                    
-                    Spacer()
-                    
-                    Text("Explore Places")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.appBlack)
-                    
-                    Spacer()
-                    
-                
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                        Text("Home")
-                    }
-                    .opacity(0)
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, getSafeAreaTop() + 12)
-                .padding(.bottom, 16)
-                .background(Color.appWhite)
-                .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 2)
-                
-                
-                VStack(alignment: .leading, spacing: 16) {
-                    
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.appDarkGray)
-                        
-                        TextField("Search places...", text: $searchText)
-                            .textFieldStyle(PlainTextFieldStyle())
-                            .onChange(of: searchText) { _, newValue in
-                                filterPlaces(query: newValue)
-                            }
-                        
-                        if !searchText.isEmpty {
-                            Button(action: {
-                                searchText = ""
-                                filteredPlaces = placesManager.places
-                            }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.appDarkGray)
-                            }
-                        }
-                    }
-                    .padding()
-                    .background(Color.gray.opacity(0.1))
-                    .cornerRadius(12)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.appSignup, lineWidth: 2)
-                    )
-                }
-                .padding(.horizontal)
-                .padding(.top, 12)
-                
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if searchText.isEmpty {
-                         
-                            VStack(alignment: .leading, spacing: 16) {
-                                HStack {
-                                    Text("Suggested for you")
-                                        .font(.system(size: 22, weight: .bold))
-                                        .foregroundColor(.appBlack)
-                                    
-                                    Spacer()
-                                    
-                                    Button("Refresh") {
-                                        placesManager.refreshSuggestions()
-                                    }
-                                    .font(.system(size: 14))
-                                    .foregroundColor(.appSignup)
-                                }
-                                .padding(.horizontal)
-                                
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 16) {
-                                        ForEach(placesManager.suggestedPlaces.prefix(4)) { place in
-                                            Button(action: {
-                                                onPlaceSelected(place)
-                                            }) {
-                                                SuggestedPlaceCard(place: place)
-                                            }
-                                            .buttonStyle(PlainButtonStyle())
-                                        }
-                                    }
-                                    .padding(.horizontal)
-                                }
-                            }
-                            
-                          
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text("Popular Destinations")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .foregroundColor(.appBlack)
-                                    .padding(.horizontal)
-                                
-                                ForEach(placesManager.places.filter { $0.isPopular }.prefix(5)) { place in
-                                    Button(action: {
-                                        onPlaceSelected(place)
-                                    }) {
-                                        PopularPlaceRow(place: place)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    .padding(.horizontal)
-                                }
-                            }
-                        } else {
-                          
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text("Search Results")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .foregroundColor(.appBlack)
-                                    .padding(.horizontal)
-                                
-                                if filteredPlaces.isEmpty {
-                                    Text("No results found for '\(searchText)'")
-                                        .font(.system(size: 14))
-                                        .foregroundColor(.appDarkGray)
-                                        .padding(.horizontal)
-                                        .padding(.vertical, 20)
-                                } else {
-                                    ForEach(filteredPlaces) { place in
-                                        Button(action: {
-                                            onPlaceSelected(place)
-                                        }) {
-                                            PopularPlaceRow(place: place)
-                                        }
-                                        .buttonStyle(PlainButtonStyle())
-                                        .padding(.horizontal)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical)
-                }
-            }
-        }
-        .onAppear {
-            filteredPlaces = placesManager.places
-        }
-    }
-    
-    private func filterPlaces(query: String) {
-        if query.isEmpty {
-            filteredPlaces = placesManager.places
-        } else {
-            filteredPlaces = placesManager.places.filter { place in
-                place.name.localizedCaseInsensitiveContains(query) ||
-                place.city.localizedCaseInsensitiveContains(query) ||
-                place.state.localizedCaseInsensitiveContains(query) ||
-                place.category.rawValue.localizedCaseInsensitiveContains(query)
-            }
-        }
-    }
-    
-    private func getSafeAreaTop() -> CGFloat {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-              let window = windowScene.windows.first else {
-            return 8
-        }
-        return window.safeAreaInsets.top
-    }
-}
-
-
-struct AttractionDetailViewOverlay: View {
-    let place: PlaceModel
-    @ObservedObject var tripViewModel: TripViewModel
-    @Binding var isPresented: Bool
-    @EnvironmentObject var viewModel: AuthViewModel
-    @State private var showingAddTrip = false
-    
-    var body: some View {
-        ZStack {
-            Color.white.ignoresSafeArea()
-            
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    
-                    ZStack(alignment: .topLeading) {
-                        AsyncImage(url: URL(string: place.imageName)) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        } placeholder: {
-                            Image(place.imageName)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        }
-                        .frame(height: 250)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
-                        
-                      
-                        Button(action: {
-                            print("Back button tapped - closing place detail")
-                            withAnimation(.easeInOut(duration: 0.3)) {
-                                isPresented = false
-                            }
-                        }) {
-                            Image(systemName: "arrow.left")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(.black)
-                                .frame(width: 40, height: 40)
-                                .background(Color.white)
-                                .clipShape(Circle())
-                                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
-                        }
-                        .padding(.top, getSafeAreaTop() + 8)
-                        .padding(.leading, 16)
-                    }
-                    
-            
-                    VStack(alignment: .leading, spacing: 24) {
-                        Text(place.name)
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundColor(.black)
-                            .padding(.top, 24)
-                        
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Description")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(.black)
-                            
-                            Text(place.description)
-                                .font(.system(size: 14))
-                                .foregroundColor(.gray)
-                                .lineSpacing(4)
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .top) {
-                                Text("Open Hours :")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundColor(.black)
-                                    .frame(width: 100, alignment: .leading)
-                                Text("Always open")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(.gray)
-                                Spacer()
-                            }
-                            
-                            HStack(alignment: .top) {
-                                Text("Location :")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundColor(.black)
-                                    .frame(width: 100, alignment: .leading)
-                                Text("\(place.city), \(place.state)")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(.gray)
-                                Spacer()
-                            }
-                        }
-                        
-                        Spacer(minLength: 100)
-                    }
-                    .padding(.horizontal, 20)
-                }
-            }
-        }
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [Color.clear, Color.white.opacity(0.8), Color.white],
-                    startPoint: .top,
-                    endPoint: .bottom
+            if results.isEmpty {
+                EmptyStateView(
+                    icon: "magnifyingglass",
+                    title: "No results found",
+                    subtitle: "Try searching with different keywords"
                 )
-                .frame(height: 40)
-                
-                HStack(spacing: 12) {
-                    Button(action: {
-                       
-                    }) {
-                        Text("Navigate")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(Color(red: 0.2, green: 0.8, blue: 0.8))
-                            .cornerRadius(25)
-                    }
-                    
-                    Button(action: {
-                        showingAddTrip = true
-                    }) {
-                        Text("Add Trip")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(Color(red: 0.2, green: 0.8, blue: 0.8))
-                            .cornerRadius(25)
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(results) { place in
+                        Button(action: { onPlaceSelected(place) }) {
+                            PlaceRowCard(place: place)
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, getSafeAreaBottom() + 12)
-                .background(Color.white)
             }
         }
-        .sheet(isPresented: $showingAddTrip) {
-            AddTripSheet(place: place, tripViewModel: tripViewModel)
-        }
-    }
-    
-    private func getSafeAreaTop() -> CGFloat {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-                  let window = windowScene.windows.first else {
-            return 8
-        }
-        return window.safeAreaInsets.top
-    }
-    
-    private func getSafeAreaBottom() -> CGFloat {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-                  let window = windowScene.windows.first else {
-            return 0
-        }
-        return window.safeAreaInsets.bottom
     }
 }
 
-struct SuggestedCardNew: View {
+struct SuggestedPlacesSection: View {
+    let places: [PlaceModel]
+    let onSeeAllTapped: () -> Void
+    let onPlaceSelected: (PlaceModel) -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                HomeSectionHeader(title: "Suggested for you")
+                
+                Spacer()
+                
+                Button(action: onSeeAllTapped) {
+                    Text("See All")
+                        .font(.appInputValueSemibold)
+                        .foregroundColor(.appSignup)
+                }
+                .accessibilityLabel("See all suggested places")
+            }
+            
+            if places.isEmpty {
+                EmptyStateView(
+                    icon: "map",
+                    title: "Loading suggestions...",
+                    subtitle: "We're finding the best places for you"
+                )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(places) { place in
+                            Button(action: { onPlaceSelected(place) }) {
+                                HomeSuggestedPlaceCard(place: place)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, 1)
+                }
+            }
+        }
+    }
+}
+
+struct UpcomingTripsSection: View {
+    let trips: [Trip]
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HomeSectionHeader(title: "Upcoming Trips")
+            
+            if trips.isEmpty {
+                EmptyStateView(
+                    icon: "suitcase",
+                    title: "No upcoming trips",
+                    subtitle: "Plan your next adventure"
+                )
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(trips) { trip in
+                        TripCard(trip: trip)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct HomeSectionHeader: View {
+    let title: String
+    
+    var body: some View {
+        Text(title)
+            .font(.system(size: 22, weight: .bold, design: .default))
+            .foregroundColor(.appBlack)
+    }
+}
+
+struct EmptyStateView: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 32))
+                .foregroundColor(.appDarkGray)
+            
+            Text(title)
+                .font(.appSecondaryTitleSemibold)
+                .foregroundColor(.appBlack)
+            
+            Text(subtitle)
+                .font(.appInputValueRegular)
+                .foregroundColor(.appTextGray)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 32)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct HomeSuggestedPlaceCard: View {
     let place: PlaceModel
     
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(place.imageName)
                 .resizable()
-                .aspectRatio(contentMode: .fill)
+                .scaledToFill()
                 .frame(width: 220, height: 140)
                 .clipped()
-                .cornerRadius(16, corners: [.topLeft, .topRight])
             
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(place.name)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.appInputValueSemibold)
                     .foregroundColor(.appBlack)
                     .lineLimit(1)
                 
-                Text(place.category.rawValue)
-                    .font(.system(size: 13))
-                    .foregroundColor(.appDarkGray)
+                HStack(spacing: 4) {
+                    Image(systemName: place.category.icon)
+                        .font(.system(size: 12))
+                        .foregroundColor(.appTextGray)
+                    
+                    Text(place.category.rawValue)
+                        .font(.appCaption)
+                        .foregroundColor(.appTextGray)
+                }
+                
+                HStack(spacing: 4) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.appDarkYellow)
+                    
+                    Text(String(format: "%.1f", place.rating))
+                        .font(.appCaption)
+                        .foregroundColor(.appTextGray)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
+            .padding(12)
             .frame(width: 220, alignment: .leading)
-            .background(Color.appWhite)
-            .cornerRadius(16, corners: [.bottomLeft, .bottomRight])
         }
         .background(Color.appWhite)
         .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.appSignup.opacity(0.3), lineWidth: 1.5)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 3)
+        .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 4)
     }
 }
 
+struct PlaceRowCard: View {
+    let place: PlaceModel
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(place.imageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(place.name)
+                    .font(.appInputValueSemibold)
+                    .foregroundColor(.appBlack)
+                    .lineLimit(1)
+                
+                Text("\(place.city), \(place.state)")
+                    .font(.appCaption)
+                    .foregroundColor(.appTextGray)
+                
+                HStack(spacing: 4) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.appDarkYellow)
+                    
+                    Text(String(format: "%.1f", place.rating))
+                        .font(.appCaption)
+                        .foregroundColor(.appTextGray)
+                    
+                    if place.isPopular {
+                        Text("• Popular")
+                            .font(.appCaption)
+                            .foregroundColor(.appSignup)
+                    }
+                }
+            }
+            
+            Spacer()
+            
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.appDarkGray)
+        }
+        .padding(16)
+        .background(Color.appWhite)
+        .cornerRadius(12)
+        .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 2)
+    }
+}
 
-struct UpcomingTripCard: View {
+struct TripCard: View {
     let trip: Trip
     
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(dayText(for: trip.startDate))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.appCaption)
                     .foregroundColor(.appSignup)
                 
                 Text(trip.tripName)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.appSecondaryTitleSemibold)
                     .foregroundColor(.appBlack)
                     .lineLimit(1)
                 
                 Text(timeText(for: trip.startDate))
-                    .font(.system(size: 14))
-                    .foregroundColor(.appDarkGray)
+                    .font(.appInputValueRegular)
+                    .foregroundColor(.appTextGray)
             }
             
             Spacer()
             
             RoundedRectangle(cornerRadius: 12)
                 .fill(Color.appSignup.opacity(0.1))
-                .frame(width: 80, height: 80)
+                .frame(width: 60, height: 60)
                 .overlay(
                     Image(systemName: "suitcase.fill")
-                        .font(.system(size: 28))
+                        .font(.system(size: 24))
                         .foregroundColor(.appSignup)
                 )
         }
         .padding(16)
         .background(Color.appWhite)
         .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.appSignup.opacity(0.2), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.05), radius: 4, x: 0, y: 2)
+        .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 2)
     }
     
     private func dayText(for date: Date) -> String {
@@ -858,62 +860,157 @@ struct UpcomingTripCard: View {
     }
 }
 
-struct SearchResultCard: View {
-    let place: PlaceModel
+struct ProfileCompletionView: View {
+    @EnvironmentObject var viewModel: AuthViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var tempLocation: String = ""
+    @State private var showingLocationError = false
     
     var body: some View {
-        HStack(spacing: 12) {
-            Image(place.imageName)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 60, height: 60)
-                .clipped()
-                .cornerRadius(10)
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text(place.name)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.appBlack)
-                    .lineLimit(1)
+        NavigationView {
+            VStack(spacing: 24) {
+                VStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: 60))
+                        .foregroundColor(.appSignup)
+                    
+                    Text("Complete Your Profile")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(.appBlack)
+                    
+                    Text("Help us personalize your experience with better location-based suggestions")
+                        .font(.appInputValueRegular)
+                        .foregroundColor(.appTextGray)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
                 
-                Text("\(place.city), \(place.state)")
-                    .font(.system(size: 13))
-                    .foregroundColor(.appDarkGray)
+                VStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Your Location")
+                            .font(.appInputValueSemibold)
+                            .foregroundColor(.appBlack)
+                        
+                        TextField("Enter your city", text: $tempLocation)
+                            .textFieldStyle(RoundedBorderTextFieldStyle())
+                            .onSubmit {
+                                if !tempLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    saveProfile()
+                                }
+                            }
+                        
+                        if showingLocationError {
+                            Text("Please enter a valid location")
+                                .font(.appCaption)
+                                .foregroundColor(.red)
+                        }
+                    }
+                    
+                    Button(action: saveProfile) {
+                        HStack {
+                            if viewModel.isLoading {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .scaleEffect(0.8)
+                            }
+                            Text("Save Profile")
+                        }
+                        .font(.appInputValueSemibold)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(tempLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.appDarkGray : Color.appSignup)
+                        )
+                    }
+                    .disabled(tempLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isLoading)
+                    
+                    Button("Skip for now") {
+                        dismiss()
+                    }
+                    .font(.appInputValueRegular)
+                    .foregroundColor(.appTextGray)
+                }
                 
-                HStack(spacing: 4) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 11))
-                        .foregroundColor(.yellow)
-                    Text(String(format: "%.1f", place.rating))
-                        .font(.system(size: 12))
-                        .foregroundColor(.appDarkGray)
+                Spacer()
+            }
+            .padding()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .disabled(viewModel.isLoading)
                 }
             }
-            
-            Spacer()
-            
-            Image(systemName: "chevron.right")
-                .font(.system(size: 14))
-                .foregroundColor(.appDarkGray)
+            .alert("Error", isPresented: Binding<Bool>(
+                get: { viewModel.errorMessage != nil },
+                set: { if !$0 { viewModel.errorMessage = nil } }
+            )) {
+                Button("OK") {
+                    viewModel.errorMessage = nil
+                }
+            } message: {
+                Text(viewModel.errorMessage ?? "")
+            }
         }
-        .padding(12)
-        .background(Color.appWhite)
-        .cornerRadius(12)
+        .onAppear {
+            tempLocation = viewModel.location
+        }
     }
-}
-
-extension View {
-    func cornerRadius(_ radius: CGFloat, corners: UIRectCorner) -> some View {
-        clipShape(RoundedCorner(radius: radius, corners: corners))
-    }
-}
-
-struct RoundedCorner: Shape {
-    var radius: CGFloat = .infinity
-    var corners: UIRectCorner = .allCorners
     
-    func path(in rect: CGRect) -> Path {
-        let path = UIBezierPath(roundedRect: rect, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius))
-        return Path(path.cgPath)
+    private func saveProfile() {
+        let trimmedLocation = tempLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        if trimmedLocation.isEmpty {
+            showingLocationError = true
+            return
+        }
+        
+        showingLocationError = false
+        viewModel.location = trimmedLocation
+        viewModel.editProfile {
+            if viewModel.errorMessage == nil {
+                dismiss()
+            }
+        }
+    }
+}
+
+struct PlaceDetailOverlay: View {
+    let place: PlaceModel
+    @ObservedObject var tripViewModel: TripViewModel
+    @Binding var isPresented: Bool
+    
+    var body: some View {
+        AttractionDetailView(
+            place: place,
+            tripViewModel: tripViewModel,
+            isPresented: $isPresented
+        )
+    }
+}
+
+struct SuggestedPlacesOverlay: View {
+    @Binding var isPresented: Bool
+    @Binding var selectedTab: Int
+    @EnvironmentObject var viewModel: AuthViewModel
+    @EnvironmentObject var tripViewModel: TripViewModel
+    
+    var body: some View {
+        NavigationView {
+            SuggestedPlacesView(
+                selectedTab: $selectedTab,
+                isPresented: $isPresented
+            )
+            .environmentObject(viewModel)
+            .environmentObject(tripViewModel)
+            .navigationBarHidden(true)
+        }
+        .onDisappear {
+            print("SuggestedPlacesOverlay dismissed, selectedTab: \(selectedTab)")
+        }
     }
 }

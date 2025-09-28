@@ -1,10 +1,3 @@
-//
-//  CustomTabBar.swift
-//  Go_tour
-//
-//  Created by Chathuri Maduka on 2025-09-18.
-//
-
 
 import SwiftUI
 
@@ -25,7 +18,7 @@ struct CustomTabBar: View {
                 isSelected: selectedTab == 0
             ) {
                 selectedTab = 0
-                navigationPath = NavigationPath() // Reset navigation when switching tabs
+                navigationPath = NavigationPath()
             }
             
           

@@ -2,7 +2,7 @@ import SwiftUI
 import EventKit
 
 struct AddTripView: View {
-    @Environment(\.presentationMode) var presentationMode
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: TripViewModel
     @StateObject private var notificationManager = NotificationManager.shared
     @State private var tripName = ""
@@ -12,369 +12,441 @@ struct AddTripView: View {
     @State private var planNote = ""
     @State private var saveToCalendar = false
     @State private var enableNotifications = true
-    @State private var showingStartDatePicker = false
-    @State private var showingEndDatePicker = false
     @State private var isSaving = false
-    
-
-    @Environment(\.dismiss) private var dismiss     //navigation property
-  
-    @State private var eventStore = EKEventStore()
-    @State private var showingCalendarPermissionAlert = false
-    @State private var calendarPermissionMessage = ""
+    @State private var showingPermissionAlert = false
+    @State private var permissionAlertMessage = ""
+    @FocusState private var focusField: Field?
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                HStack {
-                    Button(action: {
-                
-                        dismiss()
-                    }) {
-                        Image(systemName: "chevron.left")
-                            .foregroundColor(.appDarkGray)
-                            .font(.system(size: 18, weight: .medium))
-                    }
-                    
-                    Spacer()
-                    
-                    Text("Add Trip")
-                        .font(.appMainTitleBold)
-                        .foregroundColor(.appBlack)
-                    
-                    Spacer()
-                    
-                    Image(systemName: "chevron.left")
-                        .foregroundColor(.clear)
-                        .font(.system(size: 18, weight: .medium))
+        NavigationStack {
+            Form {
+                Section("Trip Details") {
+                    tripNameField
+                    destinationField
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 20)
-                
-                ScrollView {
-                    VStack(spacing: 16) {
-                        CustomTextField(
-                            placeholder: "Trip Name",
-                            text: $tripName
-                        )
-                        .focused($focusField, equals: .tripName)
-
-                        CustomTextField(
-                            placeholder: "Destination",
-                            text: $destination
-                        )
-                        .focused($focusField, equals: .destination)
-
-                        CustomDateField(
-                            placeholder: "Start Date",
-                            date: startDate,
-                            showingPicker: $showingStartDatePicker
-                        )
-                        
-                        CustomDateField(
-                            placeholder: "End Date",
-                            date: endDate,
-                            showingPicker: $showingEndDatePicker
-                        )
-                        
-                        CustomTextArea(
-                            placeholder: "Any initial plan or note",
-                            text: $planNote
-                        )
-                        .focused($focusField, equals: .planNote)
-
-                        // calendar toggle for main trip event
-                        HStack {
-                            Text("Save Trip to Calendar")
-                                .font(.appSecondaryTitleRegular)
-                                .foregroundColor(.appBlack)
-                            
-                            Spacer()
-                            
-                            Toggle("", isOn: $saveToCalendar)
-                                .toggleStyle(SwitchToggleStyle(tint: .appSignup))
-                                .onChange(of: saveToCalendar) { _, newValue in
-                                    if newValue {
-                                        requestCalendarPermission()
-                                    }
-                                }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        
-                        // EventKit notification toggle
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Trip Reminder Notifications")
-                                    .font(.appSecondaryTitleRegular)
-                                    .foregroundColor(.appBlack)
-                                
-                                Text("Creates calendar events with alarms for trip reminders")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.appDarkGray)
-                            }
-                            
-                            Spacer()
-                            
-                            Toggle("", isOn: $enableNotifications)
-                                .toggleStyle(SwitchToggleStyle(tint: .appSignup))
-                                .onChange(of: enableNotifications) { _, newValue in
-                                    if newValue && !notificationManager.hasCalendarPermission() {
-                                        requestCalendarPermission()
-                                    }
-                                }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        
-                        // Permission status info
-                        if enableNotifications {
-                            HStack {
-                                Image(systemName: notificationManager.hasCalendarPermission() ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundColor(notificationManager.hasCalendarPermission() ? .green : .orange)
-                                
-                                Text(notificationManager.hasCalendarPermission() ? "Calendar access granted" : "Calendar access needed for notifications")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.appDarkGray)
-                                
-                                Spacer()
-                                
-                                if !notificationManager.hasCalendarPermission() {
-                                    Button("Settings") {
-                                        openAppSettings()
-                                    }
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.appSignup)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(Color.appSignup.opacity(0.1))
-                            .cornerRadius(8)
-                            .padding(.horizontal, 16)
-                        }
-                        
-                        if let error = viewModel.errorMessage {
-                            Text(error)
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 16)
-                        }
-                        
-                        Spacer(minLength: 100)
-                    }
-                    .padding(.horizontal, 16)
+                .listRowBackground(Color.appWhite)
+                Section("When") {
+                    dateSection
                 }
+                .listRowBackground(Color.appWhite)
+                Section("Notes") {
+                    notesField
+                }
+                .listRowBackground(Color.appWhite)
+    
+                Section("Options") {
+                    calendarToggle
+                    notificationsToggle
+                }
+                .listRowBackground(Color.appWhite)
                 
-                Spacer()
+                if saveToCalendar || enableNotifications {
+                    permissionsSection
+                }
+  
+                if let error = viewModel.errorMessage {
+                    errorSection(error: error)
+                }
             }
-            .background(Color.appWhite)
-            .navigationBarHidden(true)
-        }
-        .sheet(isPresented: $showingStartDatePicker) {
-            DatePickerSheet(
-                title: "Start Date",
-                selectedDate: $startDate,
-                isPresented: $showingStartDatePicker
-            )
-        }
-        .sheet(isPresented: $showingEndDatePicker) {
-            DatePickerSheet(
-                title: "End Date",
-                selectedDate: $endDate,
-                isPresented: $showingEndDatePicker
-            )
-        }
-        .alert("Calendar Access Required", isPresented: $showingCalendarPermissionAlert) {
-            if calendarPermissionMessage.contains("Settings") {
+            .background(Color.appBackgroundGray)
+            .scrollContentBackground(.hidden)
+            .navigationTitle("New Trip")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .font(.body)
+                    .foregroundColor(.appTextGray)
+                }
+                
+                ToolbarItem(placement: .topBarTrailing) {
+                    saveButton
+                }
+            }
+            .alert("Permissions Required", isPresented: $showingPermissionAlert) {
                 Button("Open Settings") {
                     openAppSettings()
                 }
+                .foregroundColor(.appSignup)
+                
                 Button("Cancel", role: .cancel) {
-                    enableNotifications = false
-                    saveToCalendar = false
+                    if permissionAlertMessage.contains("Calendar") {
+                        saveToCalendar = false
+                    } else {
+                        enableNotifications = false
+                    }
                 }
-            } else {
-                Button("OK") { }
+                .foregroundColor(.appTextGray)
+            } message: {
+                Text(permissionAlertMessage)
+                    .foregroundColor(.appTextGray)
             }
-        } message: {
-            Text(calendarPermissionMessage)
-        }
-        .overlay(
-            VStack {
-                Spacer()
-                Button(action: {
-                    saveTrip()
-                }) {
-                    Text(isSaving ? "Saving..." : "Save Trip")
-                        .font(.appButtonTitle)
-                        .foregroundColor(.appWhite)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill((tripName.isEmpty || destination.isEmpty || isSaving) ? Color.appDarkGray : Color.appSignup)
-                        )
+            .onAppear {
+                print("AddTripView appeared")
+                viewModel.errorMessage = nil
+                endDate = Calendar.current.date(byAdding: .day, value: 1, to: startDate) ?? startDate
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    focusField = .tripName
                 }
-                .disabled(tripName.isEmpty || destination.isEmpty || isSaving)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 32)
             }
-        )
-        .onAppear {
-            print("AddTripView appeared - userId: \(String(describing: viewModel.userId)), token: \(viewModel.isTokenAvailable() ? "set" : "empty")")
-            viewModel.errorMessage = nil
-            focusField = .tripName
+            .onChange(of: startDate) { _, newStartDate in
+                if endDate <= newStartDate {
+                    endDate = Calendar.current.date(byAdding: .day, value: 1, to: newStartDate) ?? newStartDate
+                }
+            }
+            .interactiveDismissDisabled(isSaving)
         }
     }
-
-    //state focuisng
-    @FocusState private var focusField: Field?
-
-   
+    
+    private var tripNameField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Trip Name")
+                .font(.subheadline)
+                .foregroundColor(.appTextGray)
+            
+            TextField("Enter trip name", text: $tripName)
+                .focused($focusField, equals: .tripName)
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundColor(.appBlack)
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private var destinationField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Destination")
+                .font(.subheadline)
+                .foregroundColor(.appTextGray)
+            
+            TextField("Where are you going?", text: $destination)
+                .focused($focusField, equals: .destination)
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundColor(.appBlack)
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private var dateSection: some View {
+        VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Departure")
+                        .font(.subheadline)
+                        .foregroundColor(.appSignup)
+                        .fontWeight(.medium)
+                    
+                    DatePicker(
+                        "",
+                        selection: $startDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+                    .tint(.appSignup)
+                }
+                
+                Spacer()
+            }
+            
+            Divider()
+                .background(Color.appBorderGray)
+            
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Return")
+                        .font(.subheadline)
+                        .foregroundColor(.appSignup)
+                        .fontWeight(.medium)
+                    
+                    DatePicker(
+                        "",
+                        selection: $endDate,
+                        in: startDate...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+                    .tint(.appSignup)
+                }
+                
+                Spacer()
+            }
+        }
+        .padding(.vertical, 8)
+    }
+    
+    private var notesField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Plan Notes (Optional)")
+                .font(.subheadline)
+                .foregroundColor(.appTextGray)
+            
+            ZStack(alignment: .topLeading) {
+                if planNote.isEmpty {
+                    Text("Jot down any initial thoughts or plans...")
+                        .foregroundColor(.appDarkGray)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 8)
+                }
+                
+                TextEditor(text: $planNote)
+                    .focused($focusField, equals: .planNote)
+                    .frame(minHeight: 80)
+                    .scrollContentBackground(.hidden)
+                    .foregroundColor(.appBlack)
+            }
+            .background(Color.appLightGray)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.appBorderGray, lineWidth: 1)
+            )
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private var calendarToggle: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.plus")
+                        .foregroundColor(.appSignup)
+                        .font(.system(size: 16))
+                    Text("Add to Calendar")
+                        .font(.body)
+                        .foregroundColor(.appBlack)
+                        .fontWeight(.medium)
+                }
+                Text("Create calendar event with reminder")
+                    .font(.caption)
+                    .foregroundColor(.appTextGray)
+            }
+            
+            Spacer()
+            
+            Toggle("", isOn: $saveToCalendar)
+                .labelsHidden()
+                .tint(.appSignup)
+                .onChange(of: saveToCalendar) { _, newValue in
+                    if newValue && !notificationManager.hasCalendarPermission() {
+                        requestCalendarPermission()
+                    }
+                }
+        }
+        .padding(.vertical, 6)
+    }
+    
+    private var notificationsToggle: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bell.badge")
+                        .foregroundColor(.appSignup)
+                        .font(.system(size: 16))
+                    Text("Trip Reminders")
+                        .font(.body)
+                        .foregroundColor(.appBlack)
+                        .fontWeight(.medium)
+                }
+                Text("Get notified before your trip")
+                    .font(.caption)
+                    .foregroundColor(.appTextGray)
+            }
+            
+            Spacer()
+            
+            Toggle("", isOn: $enableNotifications)
+                .labelsHidden()
+                .tint(.appSignup)
+                .onChange(of: enableNotifications) { _, newValue in
+                    if newValue && !notificationManager.pushNotificationEnabled {
+                        requestNotificationPermission()
+                    }
+                }
+        }
+        .padding(.vertical, 6)
+    }
+    
+    private var permissionsSection: some View {
+        Section(header: Text("Permissions").foregroundColor(.appSignup)) {
+            VStack(spacing: 16) {
+                // Calendar Permission Status
+                if saveToCalendar {
+                    HStack(spacing: 12) {
+                        Image(systemName: notificationManager.hasCalendarPermission() ?
+                              "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(notificationManager.hasCalendarPermission() ?
+                                             .appSuccess : .appWarning)
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Calendar Access")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.appBlack)
+                            Text(notificationManager.hasCalendarPermission() ?
+                                 "Granted" : "Required for calendar events")
+                                .font(.caption)
+                                .foregroundColor(.appTextGray)
+                        }
+                        
+                        Spacer()
+                        
+                        if !notificationManager.hasCalendarPermission() {
+                            Button("Enable") {
+                                requestCalendarPermission()
+                            }
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.appSignup)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.appSignup.opacity(0.1))
+                            .cornerRadius(12)
+                        }
+                    }
+                }
+                
+                // Notification Permission Status
+                if enableNotifications {
+                    HStack(spacing: 12) {
+                        Image(systemName: notificationManager.pushNotificationEnabled ?
+                              "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(notificationManager.pushNotificationEnabled ?
+                                             .appSuccess : .appWarning)
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Push Notifications")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.appBlack)
+                            Text(notificationManager.pushNotificationEnabled ?
+                                 "Enabled" : "Required for trip reminders")
+                                .font(.caption)
+                                .foregroundColor(.appTextGray)
+                        }
+                        
+                        Spacer()
+                        
+                        if !notificationManager.pushNotificationEnabled {
+                            Button("Enable") {
+                                requestNotificationPermission()
+                            }
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.appSignup)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.appSignup.opacity(0.1))
+                            .cornerRadius(12)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .listRowBackground(Color.appLightGray.opacity(0.3))
+    }
+    
+    private func errorSection(error: String) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(.appError)
+                
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundColor(.appError)
+                    .fixedSize(horizontal: false, vertical: true)
+                
+                Spacer()
+            }
+            .padding(.vertical, 8)
+        }
+        .listRowBackground(Color.appError.opacity(0.1))
+    }
+    
+    private var saveButton: some View {
+        Button {
+            saveTrip()
+        } label: {
+            if isSaving {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                        .tint(.appWhite)
+                    Text("Saving...")
+                        .foregroundColor(.appWhite)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.appSignup.opacity(0.7))
+                .cornerRadius(20)
+            } else {
+                Text("Save")
+                    .fontWeight(.semibold)
+                    .foregroundColor(.appSignup)
+            }
+        }
+        .disabled(tripName.isEmpty || destination.isEmpty || isSaving)
+    }
+    
     enum Field: Hashable {
         case tripName
         case destination
         case planNote
     }
-
+    // Opens the app's settings in the iOS Settings app.
     private func openAppSettings() {
-        if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
-            if UIApplication.shared.canOpenURL(settingsUrl) {
-                UIApplication.shared.open(settingsUrl)
-            }
+        guard let settingsUrl = URL(string: UIApplication.openSettingsURLString),
+              UIApplication.shared.canOpenURL(settingsUrl) else {
+            print("Failed to open app settings")
+            return
         }
+        UIApplication.shared.open(settingsUrl)
     }
     
+    // Requests calendar permission and shows an alert if not granted.
     private func requestCalendarPermission() {
-        if #available(iOS 17.0, *) {
-            let status = EKEventStore.authorizationStatus(for: .event)
-            print("iOS 17+ Calendar status: \(status)")
-            switch status {
-            case .notDetermined:
-                print("Requesting full access to calendar (iOS 17+)")
-                eventStore.requestFullAccessToEvents { granted, error in
-                    DispatchQueue.main.async {
-                        if granted {
-                            self.calendarPermissionMessage = "Calendar access granted! Notifications and events will be created."
-                        } else {
-                            self.enableNotifications = false
-                            self.saveToCalendar = false
-                            self.calendarPermissionMessage = "Calendar access is required for notifications. Please enable in Settings > Privacy & Security > Calendars."
-                        }
-                        self.showingCalendarPermissionAlert = true
-                        print("Permission request completed with granted: \(granted)")
-                    }
+        notificationManager.requestCalendarPermission { granted in
+            DispatchQueue.main.async {
+                if !granted {
+                    permissionAlertMessage = "Calendar access is required for creating events. Please enable in Settings > Privacy & Security > Calendars."
+                    showingPermissionAlert = true
                 }
-            case .denied, .restricted:
-                print("Calendar access denied or restricted (iOS 17+)")
-                enableNotifications = false
-                saveToCalendar = false
-                calendarPermissionMessage = "Calendar access is denied. Please go to Settings > Privacy & Security > Calendars to enable access."
-                showingCalendarPermissionAlert = true
-            case .fullAccess:
-                print("Calendar access already granted (fullAccess) (iOS 17+)")
-                break
-            case .writeOnly:
-                print("Calendar access granted with writeOnly (iOS 17+)")
-                break
-            case .authorized:
-                print("Calendar access already granted (authorized) (iOS 17+)")
-                break
-            @unknown default:
-                print("Unknown calendar authorization status (iOS 17+)")
-                enableNotifications = false
-                saveToCalendar = false
-                calendarPermissionMessage = "Unable to access calendar due to an unknown status. Please try again."
-                showingCalendarPermissionAlert = true
-            }
-        } else {
-            let status = EKEventStore.authorizationStatus(for: .event)
-            print("Pre-iOS 17 Calendar status: \(status)")
-            switch status {
-            case .notDetermined:
-                print("Requesting access to calendar (pre-iOS 17)")
-                eventStore.requestAccess(to: .event) { granted, error in
-                    DispatchQueue.main.async {
-                        if granted {
-                            self.calendarPermissionMessage = "Calendar access granted! Notifications and events will be created."
-                        } else {
-                            self.enableNotifications = false
-                            self.saveToCalendar = false
-                            self.calendarPermissionMessage = "Calendar access is required for notifications. Please enable in Settings."
-                        }
-                        self.showingCalendarPermissionAlert = true
-                        print("Permission request completed with granted: \(granted)")
-                    }
-                }
-            case .denied, .restricted:
-                print("Calendar access denied or restricted (pre-iOS 17)")
-                enableNotifications = false
-                saveToCalendar = false
-                calendarPermissionMessage = "Calendar access is denied. Please go to Settings > Privacy & Security > Calendars to enable access."
-                showingCalendarPermissionAlert = true
-            case .authorized:
-                print("Calendar access already granted (authorized) (pre-iOS 17)")
-                break
-            case .fullAccess:
-                print("Calendar access already granted (fullAccess) (pre-iOS 17)")
-                break
-            case .writeOnly:
-                print("Calendar access granted with writeOnly (pre-iOS 17)")
-                break
-            @unknown default:
-                print("Unknown calendar authorization status (pre-iOS 17)")
-                enableNotifications = false
-                saveToCalendar = false
-                calendarPermissionMessage = "Unable to access calendar due to an unknown status. Please try again."
-                showingCalendarPermissionAlert = true
             }
         }
     }
     
-    private func addTripToMainCalendar() -> Bool {
-        if #available(iOS 17.0, *) {
-            let status = EKEventStore.authorizationStatus(for: .event)
-            guard status == .fullAccess || status == .writeOnly else {
-                print("Calendar access not authorized - status: \(status)")
-                return false
+    // Requests push notification permission and shows an alert if not granted.
+    private func requestNotificationPermission() {
+        notificationManager.requestPushNotificationPermission { granted in
+            DispatchQueue.main.async {
+                if !granted {
+                    permissionAlertMessage = "Push notifications are required for trip reminders. Please enable in Settings > Notifications."
+                    showingPermissionAlert = true
+                }
             }
-        } else {
-            guard EKEventStore.authorizationStatus(for: .event) == .authorized else {
-                print("Calendar access not authorized")
-                return false
-            }
-        }
-        
-        //add trip to clander
-        let event = EKEvent(eventStore: eventStore)
-        event.title = "\(tripName) - \(destination)"
-        event.startDate = startDate
-        event.endDate = endDate
-        event.notes = planNote.isEmpty ? "Trip to \(destination)" : planNote
-        event.isAllDay = false
-        event.calendar = eventStore.defaultCalendarForNewEvents
-        
-        if !destination.isEmpty {
-            event.location = destination
-        }
-        
-        let alarm = EKAlarm(relativeOffset: -86400) // 24 hours before
-        event.addAlarm(alarm)
-        
-        do {
-            try eventStore.save(event, span: .thisEvent)
-            print("Main trip event created successfully in default calendar")
-            return true
-        } catch {
-            print("Failed to save trip event to calendar: \(error.localizedDescription)")
-            return false
         }
     }
     
+// Saves the trip to the backend and schedules notifications if enabled.
     private func saveTrip() {
-        guard !tripName.isEmpty && !destination.isEmpty && !isSaving else {
-            print("Save trip validation failed - tripName: '\(tripName)', destination: '\(destination)', isSaving: \(isSaving)")
+        guard !tripName.isEmpty, !destination.isEmpty, !isSaving else {
+            print("Save trip validation failed: tripName='\(tripName)', destination='\(destination)', isSaving=\(isSaving)")
+            viewModel.errorMessage = "Trip name and destination are required"
+            return
+        }
+        
+        guard endDate >= startDate else {
+            print("Invalid date range: startDate=\(startDate), endDate=\(endDate)")
+            viewModel.errorMessage = "Return date must be on or after departure date"
             return
         }
         
@@ -383,151 +455,46 @@ struct AddTripView: View {
         isSaving = true
         viewModel.errorMessage = nil
         
+        let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
+        impactFeedback.impactOccurred()
+        
         viewModel.addTrip(
             tripName: tripName,
             destination: destination,
             startDate: startDate,
             endDate: endDate,
             planNote: planNote
-        ) { success in
+        ) { success, newTrip in
             DispatchQueue.main.async {
                 isSaving = false
-                if success {
-                    print("Trip saved successfully")
+                if success, let savedTrip = newTrip {
+                    print("Trip saved successfully, ID: \(savedTrip.id)")
                     
-                    // Add main trip event to default calendar if toggle is enabled
-                    if saveToCalendar && notificationManager.hasCalendarPermission() {
-                        let calendarSuccess = addTripToMainCalendar()
-                        if calendarSuccess {
-                            print("Trip also added to default calendar")
-                        } else {
-                            print("Failed to add trip to default calendar")
+                    let successFeedback = UINotificationFeedbackGenerator()
+                    successFeedback.notificationOccurred(.success)
+                    
+                    if (saveToCalendar || enableNotifications) && notificationManager.hasCalendarPermission() {
+                        notificationManager.addTripToCalendarWithPushNotifications(trip: savedTrip) { notificationSuccess in
+                            if notificationSuccess {
+                                print("Trip added to calendar with push notifications")
+                            } else {
+                                print("Failed to add trip to calendar/notifications")
+                                viewModel.errorMessage = "Failed to schedule calendar events or notifications"
+                            }
                         }
+                    } else if saveToCalendar || enableNotifications {
+                        print("Calendar/notification permissions not granted")
+                        viewModel.errorMessage = "Calendar or notification permissions not granted"
                     }
-                    
                     
                     dismiss()
                 } else {
                     print("Save failed with error: \(String(describing: viewModel.errorMessage))")
+                    
+                    let errorFeedback = UINotificationFeedbackGenerator()
+                    errorFeedback.notificationOccurred(.error)
                 }
             }
-        }
-    }
-}
-
-struct CustomTextField: View {
-    let placeholder: String
-    @Binding var text: String
-    
-    var body: some View {
-        TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(.appTextGray))
-            .font(.appInputValueRegular)
-            .foregroundColor(.appBlack)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 16)
-            .background(Color.appSignup.opacity(0.15))
-            .cornerRadius(12)
-            .textFieldStyle(PlainTextFieldStyle())
-    }
-}
-
-struct CustomTextArea: View {
-    let placeholder: String
-    @Binding var text: String
-    
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.appSignup.opacity(0.15))
-                .frame(minHeight: 120)
-            
-            TextEditor(text: $text)
-                .font(.appInputValueRegular)
-                .foregroundColor(.appBlack)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .frame(minHeight: 120)
-                .background(Color.clear)
-                .scrollContentBackground(.hidden)
-                .onTapGesture {
-                    UIApplication.shared.sendAction(#selector(UIResponder.becomeFirstResponder), to: nil, from: nil, for: nil)
-                }
-            
-            if text.isEmpty {
-                Text(placeholder)
-                    .font(.appInputValueRegular)
-                    .foregroundColor(.appTextGray)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 16)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-}
-
-struct CustomDateField: View {
-    let placeholder: String
-    let date: Date
-    @Binding var showingPicker: Bool
-    
-    var body: some View {
-        Button(action: {
-            showingPicker = true
-        }) {
-            HStack {
-                Text(formatDate(date))
-                    .font(.appInputValueRegular)
-                    .foregroundColor(.appBlack)
-                
-                Spacer()
-                
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.appDarkGray)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 16)
-            .background(Color.appSignup.opacity(0.15))
-            .cornerRadius(12)
-        }
-    }
-    
-    private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
-    }
-}
-
-struct DatePickerSheet: View {
-    let title: String
-    @Binding var selectedDate: Date
-    @Binding var isPresented: Bool
-    
-    var body: some View {
-        NavigationView {
-            VStack {
-                DatePicker(
-                    "",
-                    selection: $selectedDate,
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                .datePickerStyle(WheelDatePickerStyle())
-                .padding()
-                
-                Spacer()
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarItems(
-                leading: Button("Cancel") {
-                    isPresented = false
-                },
-                trailing: Button("Done") {
-                    isPresented = false
-                }
-            )
         }
     }
 }

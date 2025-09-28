@@ -11,7 +11,6 @@ struct SignupView: View {
                     .font(.largeTitle)
                     .padding()
                 
-               
                 HStack {
                     Image("user")
                         .resizable()
@@ -23,7 +22,6 @@ struct SignupView: View {
                 }
                 .padding(.horizontal)
                 
-               
                 HStack {
                     Image("password")
                         .resizable()
@@ -34,7 +32,6 @@ struct SignupView: View {
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                 }
                 .padding(.horizontal)
-                
                 
                 HStack {
                     Image("password")
@@ -66,19 +63,18 @@ struct SignupView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.teal)
+                    .background(Color.appSignup)
                     .foregroundColor(.appWhite)
                     .cornerRadius(10)
                     .padding(.horizontal)
                     .disabled(viewModel.name.isEmpty || viewModel.password.isEmpty || (viewModel.reenterPassword ?? "").isEmpty)
                 }
                 
-              
                 HStack {
                     Text("Already Have Account? ")
                         .foregroundColor(.black)
                     Text("Sign In")
-                        .foregroundColor(.appSkipButton)
+                        .foregroundColor(.appSignInBlue) // Changed from .appSkipButton to .appSignInBlue
                         .onTapGesture {
                             navigateToSignin = true
                             print("Navigating to SigninView")

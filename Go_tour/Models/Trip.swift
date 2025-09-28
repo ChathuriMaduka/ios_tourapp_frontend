@@ -1,10 +1,3 @@
-//
-//  UserCredentials.swift
-//  Go_tour
-//
-//  Created by Chathuri Maduka on 2025-08-18.
-//
-
 
 import Foundation
 
@@ -51,7 +44,7 @@ struct Trip: Codable, Identifiable, Equatable {
         try container.encode(destination, forKey: .destination)
         try container.encode(startDate, forKey: .startDate)
         try container.encode(endDate, forKey: .endDate)
-        try container.encode(planNote, forKey: .planNote) // Corrected from .planName to .planNote
+        try container.encode(planNote, forKey: .planNote)
         try container.encodeIfPresent(userId, forKey: .userId)
         try container.encodeIfPresent(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(updatedAt, forKey: .updatedAt)

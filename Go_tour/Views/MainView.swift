@@ -8,46 +8,54 @@ struct MainView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                
-                switch selectedTab {
-                case 0:
-                    HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
-                        .environmentObject(authViewModel)
-                case 1:
-                    //mapview nav
-                  MapView(selectedTab: $selectedTab, navigationPath: $navigationPath, tripViewModel: TripViewModel(token: UserDefaults.standard.string(forKey: "authToken") ?? ""))
-                                            .environmentObject(authViewModel)
-                case 2:
-                  
-                    ExploreScreen(selectedTab: $selectedTab, navigationPath: $navigationPath)
-                        .environmentObject(authViewModel)
-                case 3:
-                    TripView()
-                        .environmentObject(authViewModel)
-                case 4:
-                    ProfileView(selectedTab: $selectedTab, navigationPath: $navigationPath)
-                        .environmentObject(authViewModel)
-                default:
-                    Text("Coming Soon")
-                        .font(.appMainTitleBold)
-                        .foregroundColor(.appBlack)
+                Color.appBackgroundGray
+                    .ignoresSafeArea(.all)
+            
+                Group {
+                    switch selectedTab {
+                    case 0:
+                        HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    case 1:
+                        MapView(selectedTab: $selectedTab, navigationPath: $navigationPath, tripViewModel: TripViewModel(token: UserDefaults.standard.string(forKey: "authToken") ?? ""))
+                            .environmentObject(authViewModel)
+                    case 2:
+                        ExploreScreen(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    case 3:
+                        TripView()
+                            .environmentObject(authViewModel)
+                    case 4:
+                        ProfileView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    default:
+                        Text("Coming Soon")
+                            .font(.appMainTitleBold)
+                            .foregroundColor(.appBlack)
+                    }
                 }
                 
-                // Bottom Tab Bar
-                VStack {
+                VStack(spacing: 0) {
                     Spacer()
-                    CustomTabBar(selectedTab: $selectedTab, navigationPath: $navigationPath)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, max(16, getSafeAreaBottom()))
-                        .background(Color.appWhite)
-                        .shadow(color: Color.appSignup.opacity(0.2), radius: 10, x: 0, y: -5)
+                    
+                    VStack(spacing: 0) {
+                        CustomTabBar(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 16)
+                            .padding(.bottom, 16)
+                            .background(Color.appWhite)
+                            .shadow(color: Color.appSignup.opacity(0.2), radius: 10, x: 0, y: -5)
+                        if getSafeAreaBottom() > 0 {
+                            Color.appWhite
+                                .frame(height: getSafeAreaBottom())
+                        }
+                    }
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
             }
-            .background(Color.appBackgroundGray)
             .navigationBarHidden(true)
         }
     }
-    
     
     private func getSafeAreaBottom() -> CGFloat {
         guard let windowScene = UIApplication.shared.connectedScenes

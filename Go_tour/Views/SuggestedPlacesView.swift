@@ -1,181 +1,222 @@
 import SwiftUI
 import MapKit
+import UIKit
+
+struct RoundedCorner: Shape {
+    var radius: CGFloat = .infinity
+    var corners: UIRectCorner = .allCorners
+    
+    func path(in rect: CGRect) -> Path {
+        let path = UIBezierPath(
+            roundedRect: rect,
+            byRoundingCorners: corners,
+            cornerRadii: CGSize(width: radius, height: radius)
+        )
+        return Path(path.cgPath)
+    }
+}
+
+extension View {
+    func cornerRadius(_ radius: CGFloat, corners: UIRectCorner) -> some View {
+        clipShape(RoundedCorner(radius: radius, corners: corners))
+    }
+}
 
 struct SuggestedPlacesView: View {
     @EnvironmentObject var viewModel: AuthViewModel
     @StateObject private var placesManager = PlacesDataManager()
     @State private var searchText = ""
     @State private var filteredPlaces: [PlaceModel] = []
+    @State private var navigationPath = NavigationPath()
     @Binding var selectedTab: Int
-    @Binding var navigationPath: NavigationPath
-    @Environment(\.presentationMode) var presentationMode
+    @Binding var isPresented: Bool
+    @EnvironmentObject var tripViewModel: TripViewModel
     
     var body: some View {
-        VStack(spacing: 0) {
-        HStack {
-                Button(action: {
-                selectedTab = 0
-                   
-                    if navigationPath.isEmpty {
-                        presentationMode.wrappedValue.dismiss()
-                    } else {
-                       
-                        navigationPath.removeLast()
-                    }
-                }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("Back")
-                            .font(.system(size: 17, weight: .medium))
-                    }
-                    .foregroundColor(.appBlack)
-                }
-                
-                Spacer()
-                
-                Text("Explore Places")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(.appBlack)
-                
-                Spacer()
-                
-               
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                    Text("Back")
-                }
-                .opacity(0)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, getSafeAreaTop() + 12)
-            .padding(.bottom, 16)
-            .background(Color.appWhite)
-            .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 2)
+        NavigationStack(path: $navigationPath) {
+            VStack(spacing: 0) {
+        
+                headerSection
+                searchBarSection
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        if searchText.isEmpty {
+                            suggestedSection
+                            
+                            popularDestinationsSection
+                        } else {
             
-            // Search bar
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundColor(.appDarkGray)
-                    
-                    TextField("Search places...", text: $searchText)
-                        .textFieldStyle(PlainTextFieldStyle())
-                        .onChange(of: searchText) { _, newValue in
-                            filterPlaces(query: newValue)
-                        }
-                    
-                    if !searchText.isEmpty {
-                        Button(action: {
-                            searchText = ""
-                            filteredPlaces = placesManager.places
-                        }) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(.appDarkGray)
+                            searchResultsSection
                         }
                     }
+                    .padding(.vertical)
                 }
-                .padding()
-                .background(Color.gray.opacity(0.1))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.appSignup, lineWidth: 2)
+            }
+            .background(Color.appBackgroundGray)
+            .navigationBarHidden(true)
+            .navigationDestination(for: PlaceModel.self) { place in
+                AttractionDetailView(
+                    place: place,
+                    tripViewModel: tripViewModel,
+                    isPresented: $isPresented
                 )
+                .environmentObject(viewModel)
             }
-            .padding(.horizontal)
-            .padding(.top, 12)
-            
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if searchText.isEmpty {
-                        // Suggested for you section
-                        VStack(alignment: .leading, spacing: 16) {
-                            HStack {
-                                Text("Suggested for you")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .foregroundColor(.appBlack)
-                                
-                                Spacer()
-                                
-                                Button("Refresh") {
-                                    placesManager.refreshSuggestions()
-                                }
-                                .font(.system(size: 14))
-                                .foregroundColor(.appSignup)
-                            }
-                            .padding(.horizontal)
-                            
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 16) {
-                                    ForEach(placesManager.suggestedPlaces.prefix(4)) { place in
-                                        Button(action: {
-                                            // Navigate to place detail
-                                            navigationPath.append(NavigationDestination.place(place))
-                                        }) {
-                                            SuggestedPlaceCard(place: place)
-                                        }
-                                        .buttonStyle(PlainButtonStyle())
-                                    }
-                                }
-                                .padding(.horizontal)
-                            }
-                        }
-                        
-                       
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Popular Destinations")
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundColor(.appBlack)
-                                .padding(.horizontal)
-                            
-                            ForEach(placesManager.places.filter { $0.isPopular }.prefix(5)) { place in
-                                Button(action: {
-                                  
-                                    navigationPath.append(NavigationDestination.place(place))
-                                }) {
-                                    PopularPlaceRow(place: place)
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .padding(.horizontal)
-                            }
-                        }
-                    } else {
-                        
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Search Results")
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundColor(.appBlack)
-                                .padding(.horizontal)
-                            
-                            if filteredPlaces.isEmpty {
-                                Text("No results found for '\(searchText)'")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(.appDarkGray)
-                                    .padding(.horizontal)
-                                    .padding(.vertical, 20)
-                            } else {
-                                ForEach(filteredPlaces) { place in
-                                    Button(action: {
-                                       
-                                        navigationPath.append(NavigationDestination.place(place))
-                                    }) {
-                                        PopularPlaceRow(place: place)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    .padding(.horizontal)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical)
+            .onAppear {
+                filteredPlaces = placesManager.places
             }
         }
-        .background(Color.appBackgroundGray)
-        .navigationBarHidden(true)
-        .onAppear {
-            filteredPlaces = placesManager.places
+    }
+    
+    private var headerSection: some View {
+        HStack {
+            Button(action: {
+                selectedTab = 0
+                isPresented = false
+            }) {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                    Text("Back")
+                        .font(.system(size: 17, weight: .medium))
+                }
+                .foregroundColor(.appBlack)
+            }
+            .accessibilityLabel("Back to Home")
+            
+            Spacer()
+            
+            Text("Explore Places")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(.appBlack)
+            
+            Spacer()
+            
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                Text("Back")
+            }
+            .opacity(0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, getSafeAreaTop() + 12)
+        .padding(.bottom, 16)
+        .background(Color.appWhite)
+        .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 2)
+    }
+    
+    private var searchBarSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(.appDarkGray)
+                
+                TextField("Search places...", text: $searchText)
+                    .textFieldStyle(PlainTextFieldStyle())
+                    .onChange(of: searchText) { _, newValue in
+                        filterPlaces(query: newValue)
+                    }
+                
+                if !searchText.isEmpty {
+                    Button(action: {
+                        searchText = ""
+                        filteredPlaces = placesManager.places
+                    }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.appDarkGray)
+                    }
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding()
+            .background(Color.gray.opacity(0.1))
+            .cornerRadius(12)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.appSignup, lineWidth: 2)
+            )
+        }
+        .padding(.horizontal)
+        .padding(.top, 12)
+    }
+    
+    private var suggestedSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Suggested for you")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(.appBlack)
+                
+                Spacer()
+                
+                Button("Refresh") {
+                    placesManager.refreshSuggestions()
+                }
+                .font(.system(size: 14))
+                .foregroundColor(.appSignup)
+                .accessibilityLabel("Refresh suggestions")
+            }
+            .padding(.horizontal)
+            
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(placesManager.suggestedPlaces.prefix(4)) { place in
+                        Button(action: {
+                            navigationPath.append(place)
+                        }) {
+                            SuggestedPlaceCard(place: place)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+    
+    private var popularDestinationsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Popular Destinations")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(.appBlack)
+                .padding(.horizontal)
+            
+            ForEach(placesManager.places.filter { $0.isPopular }.prefix(5)) { place in
+                Button(action: {
+                    navigationPath.append(place)
+                }) {
+                    PopularPlaceRow(place: place)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .padding(.horizontal)
+            }
+        }
+    }
+    
+    private var searchResultsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Search Results")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(.appBlack)
+                .padding(.horizontal)
+            
+            if filteredPlaces.isEmpty {
+                Text("No results found for '\(searchText)'")
+                    .font(.system(size: 14))
+                    .foregroundColor(.appDarkGray)
+                    .padding(.horizontal)
+                    .padding(.vertical, 20)
+            } else {
+                ForEach(filteredPlaces) { place in
+                    Button(action: {
+                        navigationPath.append(place)
+                    }) {
+                        PopularPlaceRow(place: place)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .padding(.horizontal)
+                }
+            }
         }
     }
     
@@ -201,7 +242,6 @@ struct SuggestedPlacesView: View {
         return window.safeAreaInsets.top
     }
 }
-
 
 struct SuggestedPlaceCard: View {
     let place: PlaceModel
@@ -249,7 +289,6 @@ struct SuggestedPlaceCard: View {
         .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 3)
     }
 }
-
 
 struct PopularPlaceRow: View {
     let place: PlaceModel
@@ -306,12 +345,13 @@ struct PopularPlaceRow: View {
     }
 }
 
-
 struct SuggestedPlacesView_Previews: PreviewProvider {
     static var previews: some View {
-        NavigationStack {
-            SuggestedPlacesView(selectedTab: .constant(0), navigationPath: .constant(NavigationPath()))
-                .environmentObject(AuthViewModel())
-        }
+        SuggestedPlacesView(
+            selectedTab: .constant(0),
+            isPresented: .constant(true)
+        )
+        .environmentObject(AuthViewModel())
+        .environmentObject(TripViewModel(token: ""))
     }
 }

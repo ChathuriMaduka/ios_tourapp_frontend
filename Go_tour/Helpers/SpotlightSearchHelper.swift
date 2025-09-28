@@ -33,8 +33,7 @@ class SpotlightSearchHelper {
             userActivity.userInfo = ["placeId": place.id.uuidString]
             userActivity.isEligibleForSearch = true
             userActivity.isEligibleForPrediction = true
-            userActivity.persistentIdentifier = place.id.uuidString // Use uuidString as a unique String
-            
+            userActivity.persistentIdentifier = place.id.uuidString
             let item = CSSearchableItem(
                 uniqueIdentifier: place.id.uuidString,
                 domainIdentifier: "places",

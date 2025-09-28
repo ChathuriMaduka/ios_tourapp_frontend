@@ -11,7 +11,6 @@ struct SigninView: View {
                     .font(.largeTitle)
                     .padding()
                 
-               
                 HStack {
                     Image("user")
                         .resizable()
@@ -23,7 +22,6 @@ struct SigninView: View {
                 }
                 .padding(.horizontal)
                 
-               
                 HStack {
                     Image("password")
                         .resizable()
@@ -49,14 +47,13 @@ struct SigninView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(.teal)
+                    .background(Color.appSignup)
                     .foregroundColor(.appWhite)
                     .cornerRadius(10)
                     .padding()
                     .disabled(viewModel.name.isEmpty || viewModel.password.isEmpty)
                 }
                 
-          
                 Text("Create New Account")
                     .foregroundColor(.appSignup)
                     .padding()

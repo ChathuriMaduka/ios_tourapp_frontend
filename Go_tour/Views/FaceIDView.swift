@@ -7,10 +7,10 @@ struct FaceIDView: View {
     @State private var errorMessage: String?
     @State private var isSkipped = false
     @State private var selectedTab = 0
-    @State private var navigationPath = NavigationPath() 
+    @State private var navigationPath = NavigationPath()
     
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             VStack(spacing: 20) {
                 Text("Authenticate with Face ID")
                     .font(.title)
@@ -18,7 +18,7 @@ struct FaceIDView: View {
                 
                 if let error = errorMessage {
                     Text(error)
-                        .foregroundColor(.appRed)
+                        .foregroundColor(.red)
                         .padding()
                 }
                 
@@ -29,7 +29,7 @@ struct FaceIDView: View {
                         .resizable()
                         .scaledToFit()
                         .frame(width: 50, height: 50)
-                        .foregroundColor(.appBlack)
+                        .foregroundColor(.black)
                 }
                 .disabled(isUnlocked || isSkipped)
                 
@@ -37,7 +37,7 @@ struct FaceIDView: View {
                 
                 if isUnlocked || isSkipped {
                     Text("Redirecting...")
-                        .foregroundColor(.appSignup)
+                        .foregroundColor(.blue)
                 }
                 
                 Spacer()
@@ -49,9 +49,9 @@ struct FaceIDView: View {
                     HStack {
                         Text("Skip")
                             .font(.headline)
-                            .foregroundColor(.appSignup)
+                            .foregroundColor(.blue)
                         Image(systemName: "arrow.right")
-                            .foregroundColor(.appSignup)
+                            .foregroundColor(.blue)
                     }
                     .padding()
                     .frame(maxWidth: .infinity)
@@ -64,12 +64,29 @@ struct FaceIDView: View {
                 SigninView(viewModel: authViewModel)
             }
             .navigationDestination(isPresented: $isUnlocked) {
-                HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
-                    .environmentObject(authViewModel) // Pass authViewModel to HomeView
+                MainTabView()
+                    .environmentObject(authViewModel)
+            }
+            .onAppear {
+                print("FaceIDView appeared")
+                checkForStoredAuth()
+            }
+            .onChange(of: isUnlocked) { _, newValue in
+                print("isUnlocked changed to: \(newValue)")
+            }
+            .onChange(of: isSkipped) { _, newValue in
+                print("isSkipped changed to: \(newValue)")
             }
         }
-        .onAppear {
-            print("FaceIDView appeared")
+    }
+    
+    private func checkForStoredAuth() {
+        // Check if there's a stored authentication token
+        if let token = UserDefaults.standard.string(forKey: "authToken"), !token.isEmpty {
+            print("Found stored auth token: \(token.prefix(20))...")
+            // If token exists, can auto-authenticate after Face ID
+        } else {
+            print("No stored auth token found")
         }
     }
     
@@ -82,9 +99,11 @@ struct FaceIDView: View {
             context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, error in
                 DispatchQueue.main.async {
                     if success {
-                        handleSuccess()
+                        print("Face ID authentication successful")
+                        self.handleSuccessfulFaceID()
                     } else {
-                        handleFailure(error)
+                        self.errorMessage = error?.localizedDescription ?? "Authentication failed"
+                        print("Face ID authentication failed: \(self.errorMessage ?? "Unknown error")")
                     }
                 }
             }
@@ -94,25 +113,97 @@ struct FaceIDView: View {
         }
     }
     
-    private func handleSuccess() {
-        print("Authentication successful")
-        if let token = UserDefaults.standard.string(forKey: "authToken") {
+    private func handleSuccessfulFaceID() {
+        // After successful Face ID, always proceed to main app
+        if let token = UserDefaults.standard.string(forKey: "authToken"), !token.isEmpty {
+            print("Restoring user session with token: \(token.prefix(20))...")
+            
             authViewModel.saveToken(token)
             authViewModel.isAuthenticated = true
+            authViewModel.fetchUserProfile()
+        } else {
+            print("No stored token found, but Face ID successful - setting authenticated state")
+            authViewModel.isAuthenticated = true
         }
-        // Trigger navigation to home
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            self.isUnlocked = true
-        }
-    }
-    
-    private func handleFailure(_ error: Error?) {
-        errorMessage = error?.localizedDescription ?? "Authentication failed"
-        print("Authentication failed: \(errorMessage ?? "Unknown error")")
+        isUnlocked = true
     }
 }
 
-#Preview {
-    FaceIDView()
-        .environmentObject(AuthViewModel())
+struct MainTabView: View {
+    @EnvironmentObject var authViewModel: AuthViewModel
+    @State private var selectedTab = 0
+    @State private var navigationPath = NavigationPath()
+    
+    var body: some View {
+        NavigationStack(path: $navigationPath) {
+            ZStack {
+                
+                Color.appBackgroundGray
+                    .ignoresSafeArea(.all)
+    
+                Group {
+                    switch selectedTab {
+                    case 0:
+                        HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    case 1:
+                        MapView(
+                            selectedTab: $selectedTab,
+                            navigationPath: $navigationPath,
+                            tripViewModel: TripViewModel(token: UserDefaults.standard.string(forKey: "authToken") ?? "")
+                        )
+                        .environmentObject(authViewModel)
+                    case 2:
+                    
+                        ExploreScreen(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    case 3:
+                        TripView()
+                            .environmentObject(authViewModel)
+                    case 4:
+                        ProfileView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    default:
+                        HomeView(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .environmentObject(authViewModel)
+                    }
+                }
+                
+                VStack(spacing: 0) {
+                    Spacer()
+                    
+                    VStack(spacing: 0) {
+                        CustomTabBar(selectedTab: $selectedTab, navigationPath: $navigationPath)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 16)
+                            .padding(.bottom, 16)
+                            .background(Color.appWhite)
+                            .shadow(color: Color.appSignup.opacity(0.2), radius: 10, x: 0, y: -5)
+                        if getSafeAreaBottom() > 0 {
+                            Color.appWhite
+                                .frame(height: getSafeAreaBottom())
+                        }
+                    }
+                }
+                .ignoresSafeArea(.container, edges: .bottom)
+            }
+            .navigationBarHidden(true)
+            .onAppear {
+                print("MainTabView appeared")
+                if authViewModel.isAuthenticated && authViewModel.name.isEmpty && !authViewModel.isLoading {
+                    print("MainTabView triggering profile fetch")
+                    authViewModel.fetchUserProfile()
+                }
+            }
+        }
+    }
+    
+    private func getSafeAreaBottom() -> CGFloat {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let window = windowScene.windows.first else {
+            return 0
+        }
+        return window.safeAreaInsets.bottom
+    }
 }

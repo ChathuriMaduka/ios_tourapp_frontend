@@ -185,7 +185,7 @@ struct EditProfileView: View {
     
     private func loadCurrentData() {
         name = authViewModel.name
-        email = authViewModel.email // Load email
+        email = authViewModel.email
         location = authViewModel.location
         selectedImage = authViewModel.selectedImage
         
@@ -196,7 +196,7 @@ struct EditProfileView: View {
     
     private func saveProfile() {
         authViewModel.name = name
-        authViewModel.email = email // Save email
+        authViewModel.email = email
         authViewModel.location = location
         authViewModel.selectedImage = selectedImage
         
@@ -209,11 +209,11 @@ struct EditProfileView: View {
     }
 }
 
-#if DEBUG
+
 struct EditProfileView_Previews: PreviewProvider {
     static var previews: some View {
         EditProfileView()
             .environmentObject(AuthViewModel())
     }
 }
-#endif
+

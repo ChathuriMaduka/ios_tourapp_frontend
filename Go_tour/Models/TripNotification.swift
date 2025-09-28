@@ -1,13 +1,6 @@
-//
-//  TripNotification.swift
-//  Go_tour
-//
-//  Created by Chathuri Maduka on 2025-08-18.
-//
-
 import Foundation
 
-struct TripNotification: Codable, Identifiable, Equatable {
+struct TripNotification: Identifiable, Codable {
     let id: UUID
     let tripId: String
     let title: String
@@ -19,5 +12,11 @@ struct TripNotification: Codable, Identifiable, Equatable {
     enum NotificationType: String, Codable {
         case tripReminder
         case event
+    }
+    
+    var timeAgo: String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: timestamp, relativeTo: Date())
     }
 }

@@ -6,12 +6,8 @@ struct SplashView: View {
     
     var body: some View {
         ZStack {
-            LinearGradient(
-                gradient: Gradient(colors: [Color.white, Color.teal]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .edgesIgnoringSafeArea(.all)
+            Color.appSignup
+                .edgesIgnoringSafeArea(.all)
             
             if isActive {
                 FaceIDView()
@@ -27,7 +23,7 @@ struct SplashView: View {
                     
                     Text("GoTour")
                         .font(.system(size: 40, weight: .bold, design: .rounded))
-                        .foregroundColor(.black)
+                        .foregroundColor(.white)
                         .opacity(opacity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

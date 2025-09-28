@@ -7,12 +7,14 @@ class PlacesDataManager: ObservableObject {
     private let persistenceController = PersistenceController.shared
     @Published var places: [PlaceModel] = []
     @Published var suggestedPlaces: [PlaceModel] = []
+    @Published var favoritePlaceIds: Set<UUID> = []
     
     private var context: NSManagedObjectContext {
         persistenceController.container.viewContext
     }
     
     init() {
+        loadFavoritesFromUserDefaults()
         loadPlacesFromCoreData()
         if places.isEmpty {
             seedInitialData()
@@ -20,7 +22,7 @@ class PlacesDataManager: ObservableObject {
         generateSuggestedPlaces()
     }
     
-
+    
     private func findImageName(for baseName: String) -> String {
         let possibleNames = [
             baseName,
@@ -40,10 +42,10 @@ class PlacesDataManager: ObservableObject {
         }
         
         print("Image not found for: \(baseName), using fallback")
-        return "images" // fallback to your existing "images" asset
+        return "images"
     }
     
-  //operation of core data
+    //operation of core data
     
     func loadPlacesFromCoreData() {
         let request = NSFetchRequest<NSManagedObject>(entityName: "PlaceEntity")
@@ -91,7 +93,47 @@ class PlacesDataManager: ObservableObject {
         }
     }
     
-    // MARK: - Business Logic
+    // Favorites Management
+    
+    func toggleFavorite(_ placeId: UUID) {
+        if favoritePlaceIds.contains(placeId) {
+            favoritePlaceIds.remove(placeId)
+        } else {
+            favoritePlaceIds.insert(placeId)
+        }
+        saveFavoritesToUserDefaults()
+    }
+    
+    func isFavorite(_ placeId: UUID) -> Bool {
+        return favoritePlaceIds.contains(placeId)
+    }
+    
+    func addToFavorites(_ placeId: UUID) {
+        favoritePlaceIds.insert(placeId)
+        saveFavoritesToUserDefaults()
+    }
+    
+    func removeFromFavorites(_ placeId: UUID) {
+        favoritePlaceIds.remove(placeId)
+        saveFavoritesToUserDefaults()
+    }
+    
+    func getFavoritePlaces() -> [PlaceModel] {
+        return places.filter { favoritePlaceIds.contains($0.id) }
+    }
+    
+    private func saveFavoritesToUserDefaults() {
+        let favoriteStrings = favoritePlaceIds.map { $0.uuidString }
+        UserDefaults.standard.set(favoriteStrings, forKey: "FavoritePlaces")
+    }
+    
+    private func loadFavoritesFromUserDefaults() {
+        if let favoriteStrings = UserDefaults.standard.array(forKey: "FavoritePlaces") as? [String] {
+            favoritePlaceIds = Set(favoriteStrings.compactMap { UUID(uuidString: $0) })
+        }
+    }
+    
+    // suggected places
     
     private func generateSuggestedPlaces() {
         let popularPlaces = places.filter { $0.isPopular }
@@ -103,7 +145,7 @@ class PlacesDataManager: ObservableObject {
         
         suggestedPlaces = Array(suggested).shuffled().prefix(6).map { $0 }
     }
-    
+    //search
     func getPlaces(by category: PlaceCategory) -> [PlaceModel] {
         return places.filter { $0.category == category }
     }
@@ -122,7 +164,7 @@ class PlacesDataManager: ObservableObject {
             place.description.lowercased().contains(query.lowercased())
         }
     }
-    
+    //refesh
     func refreshSuggestions() {
         generateSuggestedPlaces()
     }
